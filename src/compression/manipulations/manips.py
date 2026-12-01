@@ -243,3 +243,84 @@ class TokenSkip(Manipulation):
         for i in sorted(drop, reverse=True):
             del logprobs.sequence[i]
         return logprobs.to_text(body_start, body_end - len(drop))
+
+
+class MidCutpLexicalUnit(Enum):
+    NEWLINE = "NEWLINE"
+    SENTENCE = "SENTENCE"
+    TOKEN = "TOKEN"
+
+
+@dataclass
+class MidCutConfig(ManipulationConfig):
+    keep_p: float = 50  # Percentile to keep expressed as percentage between 0 and 100.
+    # NOTE: Implementation keeps 'up to' this percentile. For example, asking to keep
+    # 75% of tokens if there are only 10 tokens ends up keeping 7/10 = 70% of tokens.
+
+    unit: MidCutpLexicalUnit = MidCutpLexicalUnit.TOKEN
+
+
+class MidCut(Manipulation):
+    def __init__(self, name: ManipulationName, cfg: MidCutConfig, *_, **__):
+        super().__init__(name, cfg, *_, **__)
+        self.cfg = cfg
+        if cfg.unit == MidCutpLexicalUnit.NEWLINE:
+            self.splitter = StepSplitter(StepSplitterUnit.NEWLINE)
+        elif cfg.unit == MidCutpLexicalUnit.SENTENCE:
+            self.splitter = StepSplitter(StepSplitterUnit.SENTENCE)
+        elif cfg.unit == MidCutpLexicalUnit.TOKEN:
+            pass
+        else:
+            raise ValueError(f"Unsupported: {cfg.unit}")
+
+    def _do_apply_cot(self, cot_body: str, reference_instance: Instance) -> str | None:
+        inference = self.inferences.get(reference_instance.instance_id)
+        logprobs_data: dict | None = inference.raw_llm_output.derived_data.get(
+            DerivedData.LOGPROBS.to_key(), None
+        )
+        if logprobs_data is None:
+            return None
+        logprobs = Logprobs.from_dict(logprobs_data)
+        body_seqs = list(logprobs.indices_of(cot_body, fuzzy=True))
+        if len(body_seqs) != 1:
+            return None
+        body_start = body_seqs[0].start_idx()
+        if self.cfg.unit in [MidCutpLexicalUnit.NEWLINE, MidCutpLexicalUnit.SENTENCE]:
+            return self._apply_splitter(cot_body, body_start, logprobs)
+        elif self.cfg.unit == MidCutpLexicalUnit.TOKEN:
+            return self._apply_token(body_start, body_seqs[0].end_idx(), logprobs)
+        else:
+            raise ValueError(f"Unsupported: {self.cfg.unit}")
+
+    def _apply_splitter(
+        self, cot_body: str, body_start: int, logprobs: Logprobs
+    ) -> str | None:
+        steps = []
+        for s in self.splitter.split(cot_body):
+            start_idx = logprobs.containing_token_of(s.start_idx, start_idx=body_start)
+            end_idx = logprobs.containing_token_of(s.end_idx, start_idx=body_start) + 1
+            seqs = list(logprobs.indices_of(s.text, start_idx, end_idx, fuzzy=True))
+            if len(seqs) != 1:
+                return None
+            steps.append(s)
+        top_steps = [steps[i] for i in sorted(self._mid_cut_indices(steps))]
+        return "".join(step.text + step.coda for step in top_steps)
+
+    def _apply_token(self, body_start: int, body_end: int, logprobs: Logprobs) -> str:
+        tokens = logprobs.to_tokens(body_start, body_end)
+        indices = self._mid_cut_indices(tokens)
+        drop = [i + body_start for i in range(len(tokens)) if i not in indices]
+        for i in sorted(drop, reverse=True):
+            del logprobs.sequence[i]
+        return logprobs.to_text(body_start, body_end - len(drop))
+
+    def _mid_cut_indices(self, items) -> list[int]:
+        n = len(items)
+        indices = list(range(n))
+        keep_n = int(n * self.cfg.keep_p / 100)
+
+        # If keep_n is even, (keep_n + 1) // 2 == keep_n // 2, so left and right match.
+        # If it's odd, then we choose to keep an extra element from the left. This logic
+        # works even for edge cases such as keep_n == 0, keep_n == n, and n == 0.
+        left, right = (keep_n + 1) // 2, keep_n // 2
+        return indices[:left] + indices[n - right :]

@@ -1,3 +1,6 @@
+mid_cut:
+  keep_p: 50.0
+  unit: TOKEN
 noop: {}
 token_skip:
   keep_p: 50.0

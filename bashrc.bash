@@ -105,6 +105,21 @@ _launch-infer-token-skip () {
 }
 export -f _launch-infer-token-skip
 
+_launch-infer-mid-cut () {
+  for keep_p in 0.0 10.0 20.0 30.0 40.0 50.0 60.0 70.0 80.0 90.0 100.0 ; do
+    for unit in NEWLINE TOKEN ; do
+      echo active_manipulation=MID_CUT keep_p="$keep_p" unit="$unit"
+      if ! \
+        _launch-infer "$1" "$2" -- -t FORCED_COT "${@:3}" \
+          forced_cot.manipulation=MID_CUT mid_cut.keep_p="$keep_p" mid_cut.unit="$unit"
+      then
+        return 1
+      fi
+    done
+  done
+}
+export -f _launch-infer-mid-cut
+
 _launch-infer-tail-pruning-base () {
   for keep_p in 0.0 10.0 20.0 30.0 40.0 50.0 60.0 70.0 80.0 90.0 100.0 ; do
     # shellcheck disable=SC2043
@@ -147,6 +162,7 @@ _launch-infer-all-transform-manipulations () {
   START_TIME=$(date +%s)
   if ! _launch-infer-baseline-transforms "$@" ; then return 1 ; fi
   if ! _launch-infer-token-skip "$@" ; then return 1 ; fi
+  if ! _launch-infer-mid-cut "$@" ; then return 1 ; fi
   if ! _launch-infer-tail-pruning-base "$@" ; then return 1 ; fi
   if ! _launch-infer-tail-pruning-peak "$@" ; then return 1 ; fi
   END_TIME=$(date +%s)

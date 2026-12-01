@@ -111,6 +111,7 @@ class CoTComponents:
 
 class ManipulationName(Enum):
     MISSING = "MISSING"
+    MID_CUT = "MID_CUT"
     NOOP = "NOOP"
     TOKEN_SKIP = "TOKEN_SKIP"
     TAIL_PRUNING = "TAIL_PRUNING"
