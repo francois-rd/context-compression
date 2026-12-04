@@ -18,6 +18,7 @@ from ...llms import DerivedData, Inference, Nickname
 from ...manipulations import (
     ManipulationConfigs,
     ManipulationName,
+    MidCutpLexicalUnit,
     TailPruningLexicalUnit,
     TokenSkipLexicalUnit,
 )
@@ -166,6 +167,11 @@ class StructuredOutcomes:
     token_skip_sentence: list[tuple[KEEP_P, Outcome]] = field(default_factory=list)
     token_skip_token: list[tuple[KEEP_P, Outcome]] = field(default_factory=list)
 
+    # Mid cut by keep percentage.
+    mid_cut_newline: list[tuple[KEEP_P, Outcome]] = field(default_factory=list)
+    mid_cut_sentence: list[tuple[KEEP_P, Outcome]] = field(default_factory=list)
+    mid_cut_token: list[tuple[KEEP_P, Outcome]] = field(default_factory=list)
+
     # Basic tail pruning by keep percentage.
     tail_pruning_newline: list[tuple[KEEP_P, Outcome]] = field(default_factory=list)
     tail_pruning_sentence: list[tuple[KEEP_P, Outcome]] = field(default_factory=list)
@@ -202,6 +208,13 @@ class StructuredOutcomes:
             unit: TokenSkipLexicalUnit = getattr(cfg, "unit")
             random: bool = getattr(cfg, "random")
             attr = ("random_" if random else "token_skip_") + unit.value.lower()
+            outcome_list: list = getattr(self, attr)
+            outcome_list.append((keep_p, outcome))
+        elif manipulation.name == ManipulationName.MID_CUT:
+            cfg = manipulation.cfg
+            keep_p: KEEP_P = getattr(cfg, "keep_p")
+            unit: MidCutpLexicalUnit = getattr(cfg, "unit")
+            attr = "mid_cut_" + unit.value.lower()
             outcome_list: list = getattr(self, attr)
             outcome_list.append((keep_p, outcome))
         elif manipulation.name == ManipulationName.TAIL_PRUNING:

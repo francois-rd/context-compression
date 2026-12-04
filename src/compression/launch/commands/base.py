@@ -7,6 +7,7 @@ from ...llms import LLMImplementation, MISSING_NICKNAME, Nickname, flatten
 from ...manipulations import (
     ManipulationConfig,
     ManipulationName,
+    MidCutConfig,
     TailPruningConfig,
     TokenSkipConfig,
 )
@@ -37,6 +38,7 @@ class TransformNameToManipulationMap:
 
 @dataclass
 class ManipulationNameToHPMap:
+    mid_cut: list[MidCutConfig] = field(default_factory=list)
     token_skip: list[TokenSkipConfig] = field(default_factory=list)
     tail_pruning: list[TailPruningConfig] = field(default_factory=list)
 

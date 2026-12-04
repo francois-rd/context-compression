@@ -20,8 +20,29 @@ data_slices:
   accord: [F0, F1, AF1, F2, AF2, F3, AF3, F4, AF4, F5, AF5]
 transforms: [PLAIN, ZERO_COT, FORCED_COT]
 manipulations:
-  forced_cot: [TOKEN_SKIP, TAIL_PRUNING]
+  forced_cot: [MID_CUT, TOKEN_SKIP, TAIL_PRUNING]
 manipulation_hps:
+  mid_cut:
+    # NEWLINE
+    - {unit: NEWLINE, keep_p: 10.0}
+    - {unit: NEWLINE, keep_p: 20.0}
+    - {unit: NEWLINE, keep_p: 30.0}
+    - {unit: NEWLINE, keep_p: 40.0}
+    - {unit: NEWLINE, keep_p: 50.0}
+    - {unit: NEWLINE, keep_p: 60.0}
+    - {unit: NEWLINE, keep_p: 70.0}
+    - {unit: NEWLINE, keep_p: 80.0}
+    - {unit: NEWLINE, keep_p: 90.0}
+    # TOKEN
+    - { unit: TOKEN, keep_p: 10.0 }
+    - { unit: TOKEN, keep_p: 20.0 }
+    - { unit: TOKEN, keep_p: 30.0 }
+    - { unit: TOKEN, keep_p: 40.0 }
+    - { unit: TOKEN, keep_p: 50.0 }
+    - { unit: TOKEN, keep_p: 60.0 }
+    - { unit: TOKEN, keep_p: 70.0 }
+    - { unit: TOKEN, keep_p: 80.0 }
+    - { unit: TOKEN, keep_p: 90.0 }
   token_skip:
     # Random NEWLINE
     #- {random: true, unit: NEWLINE, keep_p: 0.0}

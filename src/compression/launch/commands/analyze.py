@@ -1,3 +1,4 @@
+from typing import Literal
 from enum import Enum
 import os
 
@@ -6,10 +7,11 @@ from dacite import Config
 import plotly.graph_objects as go
 
 from ...datasets import DatasetName
-from ...io import PathConfig, ensure_path, load_dataclass_jsonl
+from ...io import ConditionalPrinter, PathConfig, ensure_path, load_dataclass_jsonl
 from ...llms import Nickname
 from ...manipulations import (
     ManipulationName,
+    MidCutpLexicalUnit,
     TailPruningLexicalUnit,
     TokenSkipLexicalUnit,
 )
@@ -50,12 +52,25 @@ class PlotSaver:
 class OutcomeType(Enum):
     ACCURACY = "ACCURACY"
     LENGTH = "LENGTH"
+    SAMPLES = "SAMPLES"
 
     def get_metric(self, outcome: Outcome) -> float | None:
         if self == OutcomeType.ACCURACY:
             return outcome.accuracy
         elif self == OutcomeType.LENGTH:
             return outcome.length_mean
+        elif self == OutcomeType.SAMPLES:
+            return outcome.n
+        else:
+            raise ValueError(f"Unsupported: {self}")
+
+    def has_ci(self) -> bool:
+        if self == OutcomeType.ACCURACY:
+            return True
+        elif self == OutcomeType.LENGTH:
+            return True
+        elif self == OutcomeType.SAMPLES:
+            return False
         else:
             raise ValueError(f"Unsupported: {self}")
 
@@ -64,6 +79,18 @@ class OutcomeType(Enum):
             return outcome.acc_ci
         elif self == OutcomeType.LENGTH:
             return outcome.length_ci
+        elif self == OutcomeType.SAMPLES:
+            return None
+        else:
+            raise ValueError(f"Unsupported: {self}")
+
+    def get_y_axis_title(self) -> str:
+        if self == OutcomeType.ACCURACY:
+            return "Accuracy (%)"
+        elif self == OutcomeType.LENGTH:
+            return "Length (characters)"
+        elif self == OutcomeType.SAMPLES:
+            return "Sample Size (count)"
         else:
             raise ValueError(f"Unsupported: {self}")
 
@@ -74,15 +101,12 @@ def maybe_init_fig(
     title: str = "Title Goes Here",
     re_init: bool = False,
 ) -> go.Figure:
-    y_axis_title = "Length (characters)"
-    if outcome_type == OutcomeType.ACCURACY:
-        y_axis_title = "Accuracy (%)"
     if fig is None or re_init:
         fig = go.Figure()
         fig.update_layout(
             title=title,
             xaxis_title="Compression Rate (%)",
-            yaxis_title=y_axis_title,
+            yaxis_title=outcome_type.get_y_axis_title(),
             template="simple_white",
             width=1000,
         )
@@ -96,22 +120,24 @@ def add_horizontal_baselines(
 ) -> None:
     if outcome.n is None:
         return None
-    x, (low_ci, high_ci) = [0.0, 100.0], outcome_type.get_ci(outcome)
-    fig.add_trace(
-        go.Scatter(
-            x=x + x[::-1],  # Forward, then reverse.
-            y=[high_ci, high_ci] + [low_ci, low_ci],  # High, then low.
-            fill="toself",  # Connect together.
-            fillcolor="rgba(0, 0, 0, 0.10)",  # Low opacity fill colour.
-            line=dict(color="rgba(255, 255, 255, 0)"),  # 0 opacity border.
-            showlegend=False,  # Don't show the fill in the legend.
-            name=name,
+    x, y = [0.0, 100.0], outcome_type.get_metric(outcome)
+    if outcome_type.has_ci():
+        low_ci, high_ci = outcome_type.get_ci(outcome)
+        fig.add_trace(
+            go.Scatter(
+                x=x + x[::-1],  # Forward, then reverse.
+                y=[high_ci, high_ci] + [low_ci, low_ci],  # High, then low.
+                fill="toself",  # Connect together.
+                fillcolor="rgba(0, 0, 0, 0.10)",  # Low opacity fill colour.
+                line=dict(color="rgba(255, 255, 255, 0)"),  # 0 opacity border.
+                showlegend=False,  # Don't show the fill in the legend.
+                name=name,
+            )
         )
-    )
     fig.add_trace(
         go.Scatter(
             x=x,
-            y=[outcome_type.get_metric(outcome), outcome_type.get_metric(outcome)],
+            y=[y, y],
             mode="lines",
             line=dict(
                 color="rgba(0, 0, 0, 0.25)",  # Same colour but more opacity.
@@ -139,7 +165,7 @@ def add_data_by_keep_p(
         outcome = Outcome(**outcome)
         x_axis.append(100 - keep_p)  # Convert keep into reject.
         y_axis.append(outcome_type.get_metric(outcome))
-        if outcome.n is not None:
+        if outcome.n is not None and outcome_type.has_ci():
             low_ci, high_ci = outcome_type.get_ci(outcome)
             low_cis.append(outcome_type.get_metric(outcome) - low_ci)
             high_cis.append(high_ci - outcome_type.get_metric(outcome))
@@ -148,16 +174,18 @@ def add_data_by_keep_p(
         line["color"] = color
     if dash is not None:
         line["dash"] = dash
-    kwargs = dict(
-        error_y=dict(
-            type="data",
-            symmetric=False,
-            array=high_cis,
-            arrayminus=low_cis,
-        ),
-        name=name,
-        line=line,
-    )
+    kwargs = dict(name=name, line=line)
+    if outcome_type.has_ci():
+        kwargs.update(
+            dict(
+                error_y=dict(
+                    type="data",
+                    symmetric=False,
+                    array=high_cis,
+                    arrayminus=low_cis,
+                ),
+            )
+        )
     if symbol is not None:
         kwargs.update(dict(mode="lines+markers", marker=dict(symbol=symbol)))
     fig.add_trace(go.Scatter(x=x_axis, y=y_axis, **kwargs))
@@ -183,128 +211,187 @@ def get_tail_pruning_outcome_by_keep_p(
     return attr, outcome_by_keep_p
 
 
-def compare_random_and_token_skip_and_tail_pruning(
-    outcomes: StructuredOutcomes,
-    outcome_type: OutcomeType,
-    dataset: DatasetName,
-    include_random: bool = False,
-    include_token_skip: bool = False,
-    include_tail_pruning: bool = False,
-    select_window: WINDOW = 10,
-    select_scaler: SCALER = 1.0,
-    split_units: bool = False,
-    plot_saver: PlotSaver | None = None,
-) -> None:
-    if not include_random and not include_token_skip and not include_tail_pruning:
-        raise ValueError("Include at least one: [random, token skip, or tail pruning]")
+class CompareManipulations:
+    def __init__(
+        self,
+        outcomes: StructuredOutcomes,
+        dataset: DatasetName,
+        plot_saver: PlotSaver | None = None,
+    ):
+        self.outcomes = outcomes
+        self.dataset = dataset
+        self.plot_saver = plot_saver
+        self.tail_pruning = {}
+        self.token_skip = {}
+        self.random = {}
+        self.mid_cut = {}
+        self.fig = None
 
-    if plot_saver is not None:
-        plot_saver.set_grouping_dirs(outcomes.slice_name, outcome_type.value.title())
+    def include_tail_pruning(
+        self,
+        unit: TailPruningLexicalUnit,
+        window: WINDOW = 10,
+        scaler: SCALER = 1.0,
+        dash: str | None = None,
+        symbol: str | None = "circle",
+        color: str | None = None,  # "#1F77B4"
+    ) -> "CompareManipulations":
+        self.tail_pruning = dict(
+            name=f"{ManipulationName.TAIL_PRUNING.value.title()}/{unit.value.title()}",
+            unit=unit,
+            dash=dash,
+            symbol=symbol,
+            color=color,
+            window=window,
+            scaler=scaler,
+            file_id=f"{ManipulationName.TAIL_PRUNING.value.lower()}-{unit.value.lower()}-{window}-{scaler}",
+        )
+        return self
 
-    fig = None
-    added_attrs = set()
-    tail_pruning_name = ManipulationName.TAIL_PRUNING.value
-    token_skip_name = ManipulationName.TOKEN_SKIP.value
-    dash = {tail_pruning_name: None, token_skip_name: "dash", "random": "dot"}
-    symbol = {
-        tail_pruning_name: "circle",
-        token_skip_name: "square",
-        "random": "diamond",
-    }
-    color = {
-        tail_pruning_name: None,  # "#1F77B4",
-        token_skip_name: None,  # "#FF7F0E",
-        "random": None,  # "#4D9900",
-    }
-    tail_pruning_to_random_and_token_unit_map = {
-        TailPruningLexicalUnit.NEWLINE: TokenSkipLexicalUnit.TOKEN,
-        TailPruningLexicalUnit.SENTENCE: TokenSkipLexicalUnit.TOKEN,
-        TailPruningLexicalUnit.PEAK: TokenSkipLexicalUnit.TOKEN,
-    }
-    unit_type = TailPruningLexicalUnit if include_tail_pruning else TokenSkipLexicalUnit
-    for unit in unit_type:
-        title = f"{dataset.value.title()}/{outcomes.slice_name}"
-        if split_units:
-            title += f"/{unit.value.title()}"
-        fig = maybe_init_fig(outcome_type, fig=fig, title=title, re_init=split_units)
-        if include_tail_pruning:
-            attr_name, outcome_by_keep_p = get_tail_pruning_outcome_by_keep_p(
-                outcomes, unit, select_window, select_scaler
-            )
-            if split_units or attr_name not in added_attrs:
-                added_tail_pruning = add_data_by_keep_p(
-                    fig,
-                    outcome_by_keep_p,
-                    outcome_type,
-                    name=f"{tail_pruning_name.title()}/{unit.value.title()}",
-                    color=color[tail_pruning_name],
-                    dash=dash[tail_pruning_name],
-                    symbol=symbol[tail_pruning_name],
-                )
-                added_attrs.add(attr_name)
-            else:
-                added_tail_pruning = True
-            map_unit = tail_pruning_to_random_and_token_unit_map[unit]
-        else:
-            added_tail_pruning = True
-            map_unit = unit
-        if include_token_skip:
-            attr_name = f"{token_skip_name.lower()}_{map_unit.value.lower()}"
-            if split_units or attr_name not in added_attrs:
-                added_token_skip = add_data_by_keep_p(
-                    fig,
-                    getattr(outcomes, attr_name),
-                    outcome_type,
-                    name=f"{token_skip_name.title()}/{map_unit.value.title()}",
-                    color=color[token_skip_name],
-                    dash=dash[token_skip_name],
-                    symbol=symbol[token_skip_name],
-                )
-                added_attrs.add(attr_name)
-            else:
-                added_token_skip = True
-        else:
-            added_token_skip = True
-        if include_random:
-            attr_name = f"random_{map_unit.value.lower()}"
-            if split_units or attr_name not in added_attrs:
-                added_random = add_data_by_keep_p(
-                    fig,
-                    getattr(outcomes, attr_name),
-                    outcome_type,
-                    name=f"Random/{map_unit.value.title()}",
-                    color=color["random"],
-                    dash=dash["random"],
-                    symbol=symbol["random"],
-                )
-                added_attrs.add(attr_name)
-            else:
-                added_random = True
-        else:
-            added_random = True
-        if split_units:
-            add_horizontal_baselines(
-                fig, outcomes.zero_cot, outcome_type, name="Zero CoT", dash="dash"
-            )
-            add_horizontal_baselines(
-                fig, outcomes.plain, outcome_type, name="No CoT", dash="dot"
-            )
-            if added_tail_pruning and added_token_skip and added_random:
-                if plot_saver is None:
-                    fig.show()
-                else:
-                    plot_saver.save(fig, "trio", unit.value.lower())
-    if not split_units:
+    def include_token_skip(
+        self,
+        unit: TokenSkipLexicalUnit,
+        dash: str | None = "dash",
+        symbol: str | None = "square",
+        color: str | None = None,  # "#FF7F0E"
+    ) -> "CompareManipulations":
+        self.token_skip = dict(
+            name=f"{ManipulationName.TOKEN_SKIP.value.title()}/{unit.value.title()}",
+            unit=unit,
+            dash=dash,
+            symbol=symbol,
+            color=color,
+            file_id=f"{ManipulationName.TOKEN_SKIP.value.lower()}-{unit.value.lower()}",
+        )
+        return self
+
+    def include_random(
+        self,
+        unit: TokenSkipLexicalUnit,
+        dash: str | None = "dot",
+        symbol: str | None = "diamond",
+        color: str | None = None,  # "#4D9900"
+    ) -> "CompareManipulations":
+        self.random = dict(
+            name=f"Random/{unit.value.title()}",
+            unit=unit,
+            dash=dash,
+            symbol=symbol,
+            color=color,
+            file_id=f"random-{unit.value.lower()}",
+        )
+        return self
+
+    def include_mid_cut(
+        self,
+        unit: MidCutpLexicalUnit,
+        dash: str | None = "dashdot",
+        symbol: str | None = "cross",
+        color: str | None = None,
+    ) -> "CompareManipulations":
+        self.mid_cut = dict(
+            name=f"{ManipulationName.MID_CUT.value.title()}/{unit.value.title()}",
+            unit=unit,
+            dash=dash,
+            symbol=symbol,
+            color=color,
+            file_id=f"{ManipulationName.MID_CUT.value.lower()}-{unit.value.lower()}",
+        )
+        return self
+
+    def compare_on(self, outcome_type: OutcomeType):
+        file_ids = []
+        self._validate_and_reset(outcome_type)
+        if self._maybe_add_manipulation(outcome_type, "tail"):
+            file_ids.append(self.tail_pruning["file_id"])
+        if self._maybe_add_manipulation(outcome_type, "token"):
+            file_ids.append(self.token_skip["file_id"])
+        if self._maybe_add_manipulation(outcome_type, "rand"):
+            file_ids.append(self.random["file_id"])
+        if self._maybe_add_manipulation(outcome_type, "mid"):
+            file_ids.append(self.mid_cut["file_id"])
+
+        if not file_ids:
+            return
+
         add_horizontal_baselines(
-            fig, outcomes.zero_cot, outcome_type, name="Zero CoT", dash="dash"
+            self.fig, self.outcomes.zero_cot, outcome_type, name="Zero CoT", dash="dash"
         )
         add_horizontal_baselines(
-            fig, outcomes.plain, outcome_type, name="No CoT", dash="dot"
+            self.fig, self.outcomes.plain, outcome_type, name="No CoT", dash="dot"
         )
-        if plot_saver is None:
-            fig.show()
+
+        if self.plot_saver is None:
+            self.fig.show()
         else:
-            plot_saver.save(fig, "trio-all")
+            self.plot_saver.save(self.fig, *file_ids)
+
+    def _validate_and_reset(self, outcome_type: OutcomeType) -> None:
+        if (
+            not self.tail_pruning
+            and not self.token_skip
+            and not self.random
+            and not self.mid_cut
+        ):
+            raise ValueError(
+                "Include at least one: [random, token skip, mid cut, or tail pruning]"
+            )
+
+        if self.plot_saver is not None:
+            self.plot_saver.set_grouping_dirs(
+                self.outcomes.slice_name, outcome_type.value.title()
+            )
+        title = f"{self.dataset.value.title()}/{self.outcomes.slice_name}"
+        self.fig = maybe_init_fig(outcome_type, fig=self.fig, title=title, re_init=True)
+
+    def _maybe_add_manipulation(
+        self, outcome_type: OutcomeType, which: Literal["tail", "token", "rand", "mid"]
+    ) -> bool:
+        data_dict, outcome_by_keep_p = self._get_data_dict_and_outcome_by_keep_p(which)
+        if data_dict is None or outcome_by_keep_p is None:
+            return False
+        return add_data_by_keep_p(
+            self.fig,
+            outcome_by_keep_p,
+            outcome_type,
+            name=data_dict["name"],
+            dash=data_dict["dash"],
+            color=data_dict["color"],
+            symbol=data_dict["symbol"],
+        )
+
+    def _get_data_dict_and_outcome_by_keep_p(
+        self, which: Literal["tail", "token", "rand", "mid"]
+    ) -> tuple[dict | None, list | None]:
+        if which == "tail":
+            if not self.tail_pruning:
+                return None, None
+            _, outcome_by_keep_p = get_tail_pruning_outcome_by_keep_p(
+                outcomes=self.outcomes,
+                unit=self.tail_pruning["unit"],
+                select_window=self.tail_pruning["window"],
+                select_scaler=self.tail_pruning["scaler"],
+            )
+            return self.tail_pruning, outcome_by_keep_p
+        elif which == "token":
+            if not self.token_skip:
+                return None, None
+            unit_attr = self.token_skip["unit"].value.lower()
+            attr_name = f"{ManipulationName.TOKEN_SKIP.value.lower()}_{unit_attr}"
+            return self.token_skip, getattr(self.outcomes, attr_name)
+        elif which == "rand":
+            if not self.random:
+                return None, None
+            attr_name = f"random_{self.random['unit'].value.lower()}"
+            return self.random, getattr(self.outcomes, attr_name)
+        elif which == "mid":
+            if not self.mid_cut:
+                return None, None
+            unit_attr = self.mid_cut["unit"].value.lower()
+            attr_name = f"{ManipulationName.MID_CUT.value.lower()}_{unit_attr}"
+            return self.mid_cut, getattr(self.outcomes, attr_name)
+        else:
+            raise ValueError(f"Unsupported Literal: {which}")
 
 
 @command(name="analyze")
@@ -312,34 +399,42 @@ class Analyze:
     def __init__(self, general: GeneralConfig, path: PathConfig):
         self.general = general
         self.path = path
+        self.print = ConditionalPrinter(general.verbose)
         if general.active_dataset == DatasetName.MISSING:
             raise ValueError(f"Missing runtime dataset: {general.active_dataset}")
 
     def run(self):
         for llm in self.general.llms:
+            self.print(f"Loading postprocessing {llm} data...")
             in_file = self.general.postprocess_file(self.path, llm)
             outcomes_per_slice = load_dataclass_jsonl(
                 in_file,
                 t=StructuredOutcomes,
                 dacite_config=Config(cast=[Enum, tuple], check_types=False),
             )
+            self.print("Done.\nPlotting...")
             plot_saver = PlotSaver(self.general, self.path, llm)
             for outcomes in outcomes_per_slice:
                 self._do_process_outcomes(outcomes, plot_saver)
+            self.print("Done.")
 
     def _do_process_outcomes(
         self, outcomes: StructuredOutcomes, plot_saver: PlotSaver
     ) -> None:
+        self.print(f"    Comparing {outcomes.slice_name} manipulations...")
         for outcome_type in OutcomeType:
-            compare_random_and_token_skip_and_tail_pruning(
-                outcomes,
-                outcome_type,
-                self.general.active_dataset,
-                include_tail_pruning=True,
-                include_token_skip=True,
-                include_random=True,
-                select_window=10,
-                select_scaler=1.0,
-                split_units=True,
+            CompareManipulations(
+                outcomes=outcomes,
+                dataset=self.general.active_dataset,
                 plot_saver=plot_saver,
+            ).include_tail_pruning(
+                unit=TailPruningLexicalUnit.NEWLINE, window=10, scaler=1.0
+            ).include_token_skip(
+                unit=TokenSkipLexicalUnit.NEWLINE
+            ).include_random(
+                unit=TokenSkipLexicalUnit.NEWLINE
+            ).include_mid_cut(
+                unit=MidCutpLexicalUnit.NEWLINE
+            ).compare_on(
+                outcome_type=outcome_type
             )
