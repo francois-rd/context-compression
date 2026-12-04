@@ -26,7 +26,8 @@ class DerivedData(Enum):
     LOGPROBS = "LOGPROBS"
     PROMPT_LOGPROBS = "PROMPT_LOGPROBS"
     CORRECTNESS = "CORRECTNESS"
-    LENGTH = "LENGTH"
+    GENERATED_LENGTH = "GENERATED_LENGTH"
+    TOTAL_LENGTH = "TOTAL_LENGTH"
 
     def to_key(self) -> DerivedDataKey:
         return self.value.lower()

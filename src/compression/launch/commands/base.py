@@ -91,10 +91,15 @@ class GeneralConfig:
         llm = llm or self.active_llm
         return self._get_file_or_dir_base(path, "output", stp, flatten(llm)) + ".jsonl"
 
-    def postprocess_file(self, path: PathConfig, llm: Nickname) -> str:
+    def postprocess_file(
+        self, path: PathConfig, equalization_type: str, llm: Nickname
+    ) -> str:
         return str(
             os.path.join(
-                path.postprocess_dir, self.active_dataset.value, flatten(llm) + ".jsonl"
+                path.postprocess_dir,
+                self.active_dataset.value,
+                equalization_type,
+                flatten(llm) + ".jsonl",
             )
         )
 

@@ -7,7 +7,6 @@ import numpy as np
 
 
 from ..datasets import Instance, InstanceID
-from ..io import load_dataclass_jsonl
 from ..llms import Inference
 
 _REASONING_PATTERN = re.compile("(<think>\n)(.*)(\n</think>\n\n)(.*)", flags=re.DOTALL)
@@ -140,14 +139,8 @@ class Manipulation:
     def get_path_dir(self) -> str:
         return "/".join([str(self.name.value), self.cfg.get_path_dir()])
 
-    def lazy_load_base_file(self, base_cot_output_file: str) -> None:
-        if self.inferences is None:
-            inferences = load_dataclass_jsonl(base_cot_output_file, t=Inference)
-            self.inferences = {
-                i.prompt_data.instance_id: i
-                for i in inferences
-                if i.parser_result is not None
-            }
+    def set_base_cot_inferences(self, inferences: dict[InstanceID, Inference]) -> None:
+        self.inferences = inferences
 
     def apply_cot(self, instance: Instance) -> str | None:
         inference = self.inferences.get(instance.instance_id, None)

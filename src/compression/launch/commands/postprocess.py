@@ -5,6 +5,7 @@ import os
 from coma import command
 from scipy.stats import sem, t as t_dist
 from statsmodels.stats.proportion import proportion_confint
+from tqdm import tqdm
 import numpy as np
 
 from ...datasets import DatasetConfigs, DataSlice, SliceName, load_dataset_manager
@@ -116,36 +117,50 @@ class SliceTransformDatabase:
 
 @dataclass
 class Outcome:
-    accuracy: float | None
-    acc_ci: tuple[float, float] | None
-    length_mean: float | None
-    length_ci: tuple[float, float] | None
-    n: int | None
+    accuracy: float | None = None
+    acc_ci: tuple[float, float] | None = None
+    gen_length_mean: float | None = None
+    gen_length_ci: tuple[float, float] | None = None
+    tot_length_mean: float | None = None
+    tot_length_ci: tuple[float, float] | None = None
+    n: int | None = None
 
-    @staticmethod
-    def from_data(binary_scores: list[int], text_lengths: list[int]) -> "Outcome":
+    @classmethod
+    def from_data(
+        cls, binary_scores: list[int], gen_lengths: list[int], tot_lengths: list[int]
+    ) -> "Outcome":
         count, nobs = np.count_nonzero(binary_scores), len(binary_scores)
-        if len(text_lengths) != nobs:
-            raise ValueError(f"Got {nobs} scores, but {len(text_lengths)} lengths.")
+        if len(gen_lengths) != nobs:
+            raise ValueError(f"Got {nobs} scores, but {len(gen_lengths)} gen lengths.")
+        if len(tot_lengths) != nobs:
+            raise ValueError(f"Got {nobs} scores, but {len(tot_lengths)} tot lengths.")
         if nobs == 0:
-            return Outcome(
-                accuracy=None, acc_ci=None, length_mean=None, length_ci=None, n=None
-            )
+            return Outcome()
         acc_ci_low, acc_ci_high = proportion_confint(count=count, nobs=nobs, alpha=0.05)
-        length_mean = np.mean(text_lengths).item()
-        if len(set(text_lengths)) == 1:  # All text lengths are the same value.
-            length_ci = (length_mean, length_mean)
-        else:
-            length_ci = t_dist.interval(
-                1 - 0.05, df=nobs - 1, loc=length_mean, scale=sem(text_lengths)
-            )
+        gen_mean, gen_ci = cls._compute_length_stats(gen_lengths, nobs=nobs)
+        tot_mean, tot_ci = cls._compute_length_stats(tot_lengths, nobs=nobs)
         return Outcome(
             accuracy=100 * (count / nobs),
             acc_ci=(acc_ci_low * 100, acc_ci_high * 100),
-            length_mean=length_mean,
-            length_ci=length_ci,
+            gen_length_mean=gen_mean,
+            gen_length_ci=gen_ci,
+            tot_length_mean=tot_mean,
+            tot_length_ci=tot_ci,
             n=nobs,
         )
+
+    @staticmethod
+    def _compute_length_stats(
+        lengths: list[int], *, nobs: int
+    ) -> tuple[float, tuple[float, float]]:
+        length_mean = np.mean(lengths).item()
+        if len(set(lengths)) == 1:  # All lengths are the same value.
+            length_ci = (length_mean, length_mean)
+        else:
+            length_ci = t_dist.interval(
+                1 - 0.05, df=nobs - 1, loc=length_mean, scale=sem(lengths)
+            )
+        return length_mean, length_ci
 
 
 @dataclass
@@ -185,9 +200,10 @@ class StructuredOutcomes:
         self,
         stp: SliceTransformProduct,
         binary_scores: list[int],
-        text_lengths: list[int],
+        gen_lengths: list[int],
+        tot_lengths: list[int],
     ) -> None:
-        outcome = Outcome.from_data(binary_scores, text_lengths)
+        outcome = Outcome.from_data(binary_scores, gen_lengths, tot_lengths)
         transform_name = stp.transform.name
         if transform_name == TransformName.PLAIN:
             self.plain = outcome
@@ -263,29 +279,50 @@ class Postprocess:
 
     def run(self):
         for llm in self.general.llms:
-            out_file = self.general.postprocess_file(self.path, llm)
-            save_dataclass_jsonl(out_file, *self._process_llm_outputs(llm))
+            for equalization, outcomes in self._process_llm_outputs(llm).items():
+                out_file = self.general.postprocess_file(self.path, equalization, llm)
+                save_dataclass_jsonl(out_file, *outcomes)
 
-    def _process_llm_outputs(self, llm: Nickname) -> list[StructuredOutcomes]:
-        outcomes, slice_names = {}, set()
+    def _process_llm_outputs(
+        self, llm: Nickname
+    ) -> dict[str, list[StructuredOutcomes]]:
         self.print(f"Processing: {llm}...")
-        for stp in self.stp_db.get_all_slice_transform_products():
-            name, path = stp.data_slice.slice_name, stp.transform.get_path_dir()
-            scores, lens = [], []
+        self.base_cot_inferences = {}
+
+        inference_ids = []
+        self.print("    Gathering intersection of all valid inferences...")
+        for stp in tqdm(self.stp_db.get_all_slice_transform_products()):
             inferences = self._preprocess_inferences(llm, stp)
             if inferences is None:
                 continue
-            if name not in slice_names:
-                slice_names.add(name)
-                self.print(f"    Processing: {name}...")
-            for inference in inferences:
-                correct_key = DerivedData.CORRECTNESS.to_key()
-                scores.append(inference.raw_llm_output.derived_data[correct_key])
-                length_key = DerivedData.LENGTH.to_key()
-                lens.append(inference.raw_llm_output.derived_data[length_key])
-            outcomes.setdefault(name, StructuredOutcomes(name)).add(stp, scores, lens)
+            inference_ids.append({i.prompt_data.instance_id for i in inferences})
+        inference_ids = set.intersection(*inference_ids)
+
+        all_outcomes, intersection_outcomes = {}, {}
+        self.print("    Computing outcome statistics...")
+        for stp in tqdm(self.stp_db.get_all_slice_transform_products()):
+            name, path = stp.data_slice.slice_name, stp.transform.get_path_dir()
+            # Note: We reload the data here because storing it all in memory from
+            # the start leads to thrashing, which ends up taking longer than reloading.
+            inferences = self._preprocess_inferences(llm, stp)
+            if inferences is None:
+                continue
+            scores, gen_lengths, tot_lengths = self._gather_outcome_stats(inferences)
+            all_outcomes.setdefault(name, StructuredOutcomes(name)).add(
+                stp, scores, gen_lengths=gen_lengths, tot_lengths=tot_lengths
+            )
+            inferences = [
+                i for i in inferences if i.prompt_data.instance_id in inference_ids
+            ]
+            scores, gen_lengths, tot_lengths = self._gather_outcome_stats(inferences)
+            intersection_outcomes.setdefault(name, StructuredOutcomes(name)).add(
+                stp, scores, gen_lengths=gen_lengths, tot_lengths=tot_lengths
+            )
         self.print("Done.")
-        return list(outcomes.values())
+        return dict(
+            all=list(all_outcomes.values()),
+            intersection=list(intersection_outcomes.values()),
+        )
 
     def _preprocess_inferences(
         self, llm: Nickname, stp: SliceTransformProduct
@@ -294,20 +331,39 @@ class Postprocess:
         if not os.path.exists(in_file):
             return None
         instances = {i.instance_id: i for i in stp.data_slice.instances}
-        kept_inferences = []
+        correct_key = DerivedData.CORRECTNESS.to_key()
+        gen_len_key = DerivedData.GENERATED_LENGTH.to_key()
+        tot_len_key = DerivedData.TOTAL_LENGTH.to_key()
+        kept_inferences, needs_tot = [], []
         for inference in load_dataclass_jsonl(in_file, t=Inference):
             instance = instances[inference.prompt_data.instance_id]
-            inference.prompt_data.flow_through_data["instance"] = instance
             result = inference.parser_result
             if result is None:
                 continue
+            # Correctness.
             correct = instance.is_correct(result.output)
-            correct_key = DerivedData.CORRECTNESS.to_key()
             inference.raw_llm_output.derived_data[correct_key] = correct
-
-            text = inference.raw_llm_output.generated_text
-            length = len(text) if text else 0
-            length_key = DerivedData.LENGTH.to_key()
-            inference.raw_llm_output.derived_data[length_key] = length
+            # Generated text length.
+            gen_len = len(inference.raw_llm_output.generated_text)
+            inference.raw_llm_output.derived_data[gen_len_key] = gen_len
+            # Total assistant message text length.
+            tot_len = inference.prompt_data.flow_through_data.get(tot_len_key, -1)
+            if tot_len > 0:
+                tot_len += gen_len
+            inference.raw_llm_output.derived_data[tot_len_key] = tot_len
             kept_inferences.append(inference)
         return kept_inferences
+
+    @staticmethod
+    def _gather_outcome_stats(
+        inferences: list[Inference],
+    ) -> tuple[list[int], list[int], list[int]]:
+        scores, gen_lengths, tot_lengths = [], [], []
+        for inference in inferences:
+            correct_key = DerivedData.CORRECTNESS.to_key()
+            scores.append(inference.raw_llm_output.derived_data[correct_key])
+            gen_len_key = DerivedData.GENERATED_LENGTH.to_key()
+            gen_lengths.append(inference.raw_llm_output.derived_data[gen_len_key])
+            tot_len_key = DerivedData.TOTAL_LENGTH.to_key()
+            tot_lengths.append(inference.raw_llm_output.derived_data[tot_len_key])
+        return scores, gen_lengths, tot_lengths

@@ -45,12 +45,12 @@ class ForcedCoTTransform(Transform):
         **kwargs,
     ) -> PromptData | None:
         try:
-            self.manipulation.lazy_load_base_file(kwargs["base_cot_output_file"])
+            self.manipulation.set_base_cot_inferences(kwargs["base_cot_inferences"])
         except KeyError:
             raise KeyError(
                 "To use a Manipulation, provide this Transform with a kwarg called "
-                "'base_cot_output_file' that points to the base CoT output from a "
-                "specific LLM that ought to be manipulated."
+                "'base_cot_inferences' that is a dictionary of InstanceID keys and "
+                "base CoT output Inferences to manipulate from a specific prior run."
             )
 
         new_cot = self.manipulation.apply_cot(instance)

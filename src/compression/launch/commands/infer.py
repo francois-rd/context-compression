@@ -2,12 +2,15 @@ from coma import InvocationData, command, preload
 
 from ...core import SystemPromptsConfig, InstructionPromptsConfig
 from ...datasets import DatasetConfigs, load_dataset_manager
-from ...io import ConditionalPrinter, PathConfig
+from ...io import ConditionalPrinter, PathConfig, load_dataclass_jsonl
 from ...manipulations import ManipulationConfigs
 from ...llms import (
     CheckpointedParallelInference,
+    DerivedData,
     DummyConfig,
+    Inference,
     LLMImplementation,
+    MessageType,
     OpenAIConfig,
     ParallelInference,
 )
@@ -62,7 +65,6 @@ class Infer:
         self.print = ConditionalPrinter(general.verbose)
 
         # Load data and transform.
-        self.print("Loading data...")
         data_manager = load_dataset_manager(
             name=general.active_dataset, cfg=datasets, path=path
         )
@@ -75,7 +77,6 @@ class Infer:
             new_coda=general.new_forced_cot_coda,
         )
         self.stp = SliceTransformProduct(data, transform)
-        self.print("Done.")
 
         # Select prompt components.
         self.system = system_prompts.prompts[self.stp.get_prompt_key()]
@@ -110,20 +111,27 @@ class Infer:
         base_cot_output_file = self.general.llm_output_file(self.path, base_stp)
 
         self.print("Generating prompts...")
+        base_cot_inferences = {
+            i.prompt_data.instance_id: i
+            for i in load_dataclass_jsonl(base_cot_output_file, t=Inference)
+            if i.parser_result is not None
+        }
         prompts = self.stp.transform.make_prompts(
             data=self.stp.data_slice,
             subset_to_process=self.infer.get_needs_retry(),
             system=self.system,
             instruction=self.instruction,
-            base_cot_output_file=base_cot_output_file,
+            base_cot_inferences=base_cot_inferences,
         )
 
-        self.print("Copying flow-through data...")
         instances = {i.instance_id: i for i in self.stp.data_slice.instances}
         for prompt in prompts:
             instance = instances[prompt.instance_id]
             prompt.flow_through_data.update(instance.flow_through_data)
-        self.print("Done.")
+            total_length = 0
+            if prompt.messages[-1].message_type == MessageType.ASSISTANT:
+                total_length = len(prompt.messages[-1].text)
+            prompt.flow_through_data[DerivedData.TOTAL_LENGTH.to_key()] = total_length
 
         self.print("Running inference...")
         self.infer(prompts, add_logprobs=True, add_prompt_logprobs=True)
