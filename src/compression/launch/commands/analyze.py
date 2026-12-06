@@ -1,4 +1,3 @@
-from typing import Literal
 from enum import Enum
 import os
 
@@ -19,6 +18,7 @@ from ...manipulations import (
 
 from .base import GeneralConfig
 from .postprocess import KEEP_P, WINDOW, SCALER, Outcome, StructuredOutcomes
+
 
 class PlotSaver:
     def __init__(
@@ -59,6 +59,13 @@ class PlotSaver:
             fig.write_image(ensure_path(file_path), **kwargs)
         except KaleidoError:
             pass
+
+
+class SeriesType(Enum):
+    TAIL_PRUNING = "TAIL_PRUNING"
+    TOKEN_SKIP = "TOKEN_SKIP"
+    RANDOM = "RANDOM"
+    MID_CUT = "MID_CUT"
 
 
 class OutcomeType(Enum):
@@ -347,13 +354,13 @@ class CompareManipulations:
     def compare_on(self, outcome_type: OutcomeType):
         file_ids = []
         self._validate_and_reset(outcome_type)
-        if self._maybe_add_manipulation(outcome_type, "tail"):
+        if self._maybe_add_manipulation(outcome_type, SeriesType.TAIL_PRUNING):
             file_ids.append(self.tail_pruning["file_id"])
-        if self._maybe_add_manipulation(outcome_type, "token"):
+        if self._maybe_add_manipulation(outcome_type, SeriesType.TOKEN_SKIP):
             file_ids.append(self.token_skip["file_id"])
-        if self._maybe_add_manipulation(outcome_type, "rand"):
+        if self._maybe_add_manipulation(outcome_type, SeriesType.RANDOM):
             file_ids.append(self.random["file_id"])
-        if self._maybe_add_manipulation(outcome_type, "mid"):
+        if self._maybe_add_manipulation(outcome_type, SeriesType.MID_CUT):
             file_ids.append(self.mid_cut["file_id"])
 
         if not file_ids:
@@ -391,7 +398,7 @@ class CompareManipulations:
         self.fig = maybe_init_fig(outcome_type, fig=self.fig, title=title, re_init=True)
 
     def _maybe_add_manipulation(
-        self, outcome_type: OutcomeType, which: Literal["tail", "token", "rand", "mid"]
+        self, outcome_type: OutcomeType, which: SeriesType
     ) -> bool:
         data_dict, outcome_by_keep_p = self._get_data_dict_and_outcome_by_keep_p(which)
         if data_dict is None or outcome_by_keep_p is None:
@@ -407,9 +414,9 @@ class CompareManipulations:
         )
 
     def _get_data_dict_and_outcome_by_keep_p(
-        self, which: Literal["tail", "token", "rand", "mid"]
+        self, which: SeriesType
     ) -> tuple[dict | None, list | None]:
-        if which == "tail":
+        if which == SeriesType.TAIL_PRUNING:
             if not self.tail_pruning:
                 return None, None
             _, outcome_by_keep_p = get_tail_pruning_outcome_by_keep_p(
@@ -419,25 +426,137 @@ class CompareManipulations:
                 select_scaler=self.tail_pruning["scaler"],
             )
             return self.tail_pruning, outcome_by_keep_p
-        elif which == "token":
+        elif which == SeriesType.TOKEN_SKIP:
             if not self.token_skip:
                 return None, None
             unit_attr = self.token_skip["unit"].value.lower()
             attr_name = f"{ManipulationName.TOKEN_SKIP.value.lower()}_{unit_attr}"
             return self.token_skip, getattr(self.outcomes, attr_name)
-        elif which == "rand":
+        elif which == SeriesType.RANDOM:
             if not self.random:
                 return None, None
             attr_name = f"random_{self.random['unit'].value.lower()}"
             return self.random, getattr(self.outcomes, attr_name)
-        elif which == "mid":
+        elif which == SeriesType.MID_CUT:
             if not self.mid_cut:
                 return None, None
             unit_attr = self.mid_cut["unit"].value.lower()
             attr_name = f"{ManipulationName.MID_CUT.value.lower()}_{unit_attr}"
             return self.mid_cut, getattr(self.outcomes, attr_name)
         else:
-            raise ValueError(f"Unsupported Literal: {which}")
+            raise ValueError(f"Unsupported: {which}")
+
+
+class CompareLexicalUnits:
+    def __init__(
+        self,
+        outcomes: StructuredOutcomes,
+        dataset: DatasetName,
+        series_type: SeriesType,
+        units: list[TailPruningLexicalUnit | TokenSkipLexicalUnit | MidCutpLexicalUnit],
+        plot_saver: PlotSaver | None = None,
+        window: WINDOW = 10,  # Which window hp to use for tail pruning, if applicable.
+        scaler: SCALER = 1.0,  # Which scaler hp to use for tail pruning, if applicable.
+    ):
+        self.outcomes = outcomes
+        self.dataset = dataset
+        self.series_type = series_type
+        self.plot_saver = plot_saver
+        self.fig = None
+
+        # Hardcode first few values. Else None (default).
+        dashes = [None, "dash", "dot", "dashdot"]
+        symbols = ["circle", "square", "diamond", "cross"]
+        colors = [
+            None,  # "#1F77B4"
+            None,  # "#FF7F0E"
+            None,  # "#4D9900"
+            None,
+        ]
+
+        self.units = {}
+        for i, unit in enumerate(units):
+            self.units[unit] = dict(
+                name=f"{series_type.value.title()}/{unit.value.title()}",
+                dash=dashes[i] if i < len(dashes) else None,
+                symbol=symbols[i] if i < len(symbols) else None,
+                color=colors[i] if i < len(colors) else None,
+                attr_name=f"{series_type.value.lower()}_{unit.value.lower()}",
+                file_id=f"{series_type.value.lower()}-{unit.value.lower()}",
+            )
+            if series_type == SeriesType.TAIL_PRUNING:
+                self.units[unit]["window"] = window
+                self.units[unit]["scaler"] = scaler
+                self.units[unit]["file_id"] += f"-{window}-{scaler}"
+        if not self.units:
+            raise ValueError(f"Include at least one unit for series: {series_type}")
+
+    def compare_on(self, outcome_type: OutcomeType):
+        file_ids = []
+        self._validate_and_reset(outcome_type)
+        for unit, kwargs in self.units.items():
+            if self._maybe_add_unit(outcome_type, unit, **kwargs):
+                file_ids.append(kwargs["file_id"])
+        if not file_ids:
+            return
+
+        add_horizontal_baselines(
+            self.fig, self.outcomes.zero_cot, outcome_type, name="Zero CoT", dash="dash"
+        )
+        add_horizontal_baselines(
+            self.fig, self.outcomes.plain, outcome_type, name="No CoT", dash="dot"
+        )
+
+        if self.plot_saver is None:
+            self.fig.show()
+        else:
+            self.plot_saver.save(self.fig, *file_ids)
+
+    def _validate_and_reset(self, outcome_type: OutcomeType) -> None:
+        if self.plot_saver is not None:
+            self.plot_saver.set_grouping_dirs(
+                self.outcomes.slice_name, outcome_type.value.title()
+            )
+        title = outcome_type.get_title_component()
+        title += f"  ({self.dataset.value.title()}/{self.outcomes.slice_name})"
+        self.fig = maybe_init_fig(outcome_type, fig=self.fig, title=title, re_init=True)
+
+    def _maybe_add_unit(
+        self,
+        outcome_type: OutcomeType,
+        unit,
+        **kwargs,
+    ) -> bool:
+        outcome_by_keep_p = self._get_outcome_by_keep_p(unit, **kwargs)
+        if outcome_by_keep_p is None:
+            return False
+        return add_data_by_keep_p(
+            self.fig,
+            outcome_by_keep_p,
+            outcome_type,
+            name=kwargs["name"],
+            dash=kwargs["dash"],
+            color=kwargs["color"],
+            symbol=kwargs["symbol"],
+        )
+
+    def _get_outcome_by_keep_p(self, unit, **kwargs) -> list | None:
+        if self.series_type == SeriesType.TAIL_PRUNING:
+            _, outcome_by_keep_p = get_tail_pruning_outcome_by_keep_p(
+                outcomes=self.outcomes,
+                unit=unit,
+                select_window=kwargs["window"],
+                select_scaler=kwargs["scaler"],
+            )
+            return outcome_by_keep_p
+        elif self.series_type in [
+            SeriesType.TOKEN_SKIP,
+            SeriesType.RANDOM,
+            SeriesType.MID_CUT,
+        ]:
+            return getattr(self.outcomes, kwargs["attr_name"])
+        else:
+            raise ValueError(f"Unsupported: {self.series_type}")
 
 
 @command(name="analyze")
@@ -489,6 +608,18 @@ class Analyze:
                 outcome_type=kwargs["outcome_type"]
             )
 
+        desc = f"        Comparing {outcomes.slice_name} lexical units"
+        for kwargs in tqdm(list(self._generate_all_compare_lexical_units()), desc=desc):
+            CompareLexicalUnits(
+                outcomes=outcomes,
+                dataset=self.general.active_dataset,
+                series_type=kwargs["series_type"],
+                units=kwargs["units"],
+                plot_saver=plot_saver,
+                window=10,
+                scaler=1.0,
+            ).compare_on(outcome_type=kwargs["outcome_type"])
+
     @staticmethod
     def _generate_all_compare_manipulations():
         token_to_mid_map = {
@@ -506,3 +637,27 @@ class Analyze:
                         random=token,
                         mid=token_to_mid_map[token],
                     )
+
+    @staticmethod
+    def _generate_all_compare_lexical_units():
+        for outcome_type in OutcomeType:
+            yield dict(
+                outcome_type=outcome_type,
+                series_type=SeriesType.TAIL_PRUNING,
+                units=[TailPruningLexicalUnit.NEWLINE, TailPruningLexicalUnit.PEAK],
+            )
+            yield dict(
+                outcome_type=outcome_type,
+                series_type=SeriesType.TOKEN_SKIP,
+                units=[TokenSkipLexicalUnit.NEWLINE, TokenSkipLexicalUnit.TOKEN],
+            )
+            yield dict(
+                outcome_type=outcome_type,
+                series_type=SeriesType.RANDOM,
+                units=[TokenSkipLexicalUnit.NEWLINE, TokenSkipLexicalUnit.TOKEN],
+            )
+            yield dict(
+                outcome_type=outcome_type,
+                series_type=SeriesType.MID_CUT,
+                units=[MidCutpLexicalUnit.NEWLINE, MidCutpLexicalUnit.TOKEN],
+            )
