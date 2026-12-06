@@ -35,11 +35,81 @@ export -f launch
 
 # Basic terminal auto-complete.
 complete -W "
+preprocess
 infer
 postprocess
 analyze
 test.launch
 " launch
+
+launch-preprocess-baseline-transforms () {
+  # Usage: Add general.active_dataset and general.active_llm (LLM Implementation is
+  # not needed). Pulls from the general.data_slices corresponding to active dataset.
+  for transform in PLAIN ZERO_COT ; do
+    echo active_transform="$transform"
+    if ! launch preprocess active_transform="$transform" "$@" ; then return 1 ; fi
+  done
+}
+export -f launch-preprocess-baseline-transforms
+
+launch-preprocess-all-manipulations () {
+  # Usage: Add general.active_dataset and general.active_llm (LLM Implementation is
+  # not needed). Pulls from the general.data_slices corresponding to active dataset.
+  for keep_p in 0.0 10.0 20.0 30.0 40.0 50.0 60.0 70.0 80.0 90.0 100.0 ; do
+    for unit in NEWLINE TOKEN ; do
+      echo active_manipulation=RANDOM keep_p="$keep_p" unit="$unit"
+      if ! \
+        launch preprocess active_transform=FORCED_COT "$@" \
+           forced_cot.manipulation=TOKEN_SKIP \
+           token_skip.random=true token_skip.keep_p="$keep_p" token_skip.unit="$unit"
+      then
+        return 1
+      fi
+      echo active_manipulation=TOKEN_SKIP keep_p="$keep_p" unit="$unit"
+      if ! \
+        launch preprocess active_transform=FORCED_COT "$@" \
+          forced_cot.manipulation=TOKEN_SKIP \
+          token_skip.random=false token_skip.keep_p="$keep_p" token_skip.unit="$unit"
+      then
+        return 1
+      fi
+      echo active_manipulation=MID_CUT keep_p="$keep_p" unit="$unit"
+      if ! \
+        launch preprocess active_transform=FORCED_COT "$@" \
+          forced_cot.manipulation=MID_CUT mid_cut.keep_p="$keep_p" mid_cut.unit="$unit"
+      then
+        return 1
+      fi
+    done
+    # shellcheck disable=SC2043
+    for unit in NEWLINE ; do
+      echo active_manipulation=TAIL_PRUNING keep_p="$keep_p" unit="$unit"
+      if ! \
+        launch preprocess active_transform=FORCED_COT "$@" \
+          forced_cot.manipulation=TAIL_PRUNING \
+          tail_pruning.keep_p="$keep_p" tail_pruning.unit="$unit"
+      then
+        return 1
+      fi
+    done
+    # shellcheck disable=SC2043
+    for exclusivity_window in 10 ; do
+      for frequency_scaler in 1.0 ; do
+        echo keep_p="$keep_p" window="$exclusivity_window" scaler="$frequency_scaler"
+        if ! \
+          launch preprocess active_transform=FORCED_COT "$@" \
+            forced_cot.manipulation=TAIL_PRUNING \
+            tail_pruning.keep_p="$keep_p" tail_pruning.unit=PEAK \
+            tail_pruning.exclusivity_window="$exclusivity_window" \
+            tail_pruning.frequency_scaler="$frequency_scaler"
+        then
+          return 1
+        fi
+      done
+    done
+  done
+}
+export -f launch-preprocess-all-manipulations
 
 _launch-infer () {
   local OPTIND
@@ -72,8 +142,12 @@ export -f _launch-infer
 _launch-infer-baseline-transforms () {
   for transform in PLAIN ZERO_COT ; do
     echo active_transform="$transform"
-    _launch-infer "$1" "$2" -- -t "$transform" "${@:3}"
+    if ! _launch-infer "$1" "$2" -- -t "$transform" "${@:3}" ; then return 1 ; fi
   done
+}
+export -f _launch-infer-baseline-transforms
+
+_launch-infer-random () {
   for keep_p in 0.0 10.0 20.0 30.0 40.0 50.0 60.0 70.0 80.0 90.0 100.0 ; do
     for unit in NEWLINE TOKEN ; do
       echo active_manipulation=RANDOM keep_p="$keep_p" unit="$unit"
@@ -87,7 +161,7 @@ _launch-infer-baseline-transforms () {
     done
   done
 }
-export -f _launch-infer-baseline-transforms
+export -f _launch-infer-random
 
 _launch-infer-token-skip () {
   for keep_p in 0.0 10.0 20.0 30.0 40.0 50.0 60.0 70.0 80.0 90.0 100.0 ; do
@@ -158,9 +232,9 @@ _launch-infer-tail-pruning-peak () {
 }
 export -f _launch-infer-tail-pruning-peak
 
-_launch-infer-all-transform-manipulations () {
+_launch-infer-all-manipulations () {
   START_TIME=$(date +%s)
-  if ! _launch-infer-baseline-transforms "$@" ; then return 1 ; fi
+  if ! _launch-infer-random "$@" ; then return 1 ; fi
   if ! _launch-infer-token-skip "$@" ; then return 1 ; fi
   if ! _launch-infer-mid-cut "$@" ; then return 1 ; fi
   if ! _launch-infer-tail-pruning-base "$@" ; then return 1 ; fi
@@ -168,24 +242,44 @@ _launch-infer-all-transform-manipulations () {
   END_TIME=$(date +%s)
   echo "Completed all runs in $((END_TIME - START_TIME)) total seconds."
 }
-export -f _launch-infer-all-transform-manipulations
+export -f _launch-infer-all-manipulations
 
-_launch-infer-accord () {
+_launch-infer-baseline-transforms-accord () {
   for slice in F0 F1 AF1 F2 AF2 F3 AF3 F4 AF4 F5 AF5 ; do
     echo active_data_slice="$slice"
     if ! \
-      _launch-infer-all-transform-manipulations "$1" "$2" -d ACCORD -s "$slice" "${@:3}"
+      _launch-infer-baseline-transforms "$1" "$2" -d ACCORD -s "$slice" "${@:3}"
     then
       return 1
     fi
   done
 }
-export -f _launch-infer-accord
+export -f _launch-infer-baseline-transforms-accord
 
-launch-infer-accord-dummy () {
-  _launch-infer-accord -i DUMMY "$@"
+launch-infer-baseline-transforms-accord-dummy () {
+  _launch-infer-baseline-transforms-accord -i DUMMY "$@"
 }
 
-launch-infer-accord-openai () {
-  _launch-infer-accord -i OPENAI "$@"
+launch-infer-baseline-transforms-accord-openai () {
+  _launch-infer-baseline-transforms-accord -i OPENAI "$@"
+}
+
+_launch-infer-all-manipulations-accord () {
+  for slice in F0 F1 AF1 F2 AF2 F3 AF3 F4 AF4 F5 AF5 ; do
+    echo active_data_slice="$slice"
+    if ! \
+      _launch-infer-all-manipulations "$1" "$2" -d ACCORD -s "$slice" "${@:3}"
+    then
+      return 1
+    fi
+  done
+}
+export -f _launch-infer-all-manipulations-accord
+
+launch-infer-all-manipulations-accord-dummy () {
+  _launch-infer-all-manipulations-accord -i DUMMY "$@"
+}
+
+launch-infer-all-manipulations-accord-openai () {
+  _launch-infer-all-manipulations-accord -i OPENAI "$@"
 }

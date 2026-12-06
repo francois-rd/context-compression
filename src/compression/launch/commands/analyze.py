@@ -4,6 +4,7 @@ import os
 
 from coma import command
 from dacite import Config
+from tqdm import tqdm
 import plotly.graph_objects as go
 
 from ...datasets import DatasetName
@@ -20,9 +21,16 @@ from .base import GeneralConfig
 from .postprocess import KEEP_P, WINDOW, SCALER, Outcome, StructuredOutcomes
 
 class PlotSaver:
-    def __init__(self, general: GeneralConfig, path: PathConfig, llm: Nickname | None):
+    def __init__(
+        self,
+        general: GeneralConfig,
+        path: PathConfig,
+        eq_type: str,
+        llm: Nickname | None,
+    ):
         self.general = general
         self.path = path
+        self.eq_type = eq_type
         self.llm = llm
         self.dirs = ()
 
@@ -40,9 +48,13 @@ class PlotSaver:
         file_ids = file_ids or ("plot",)
         base_path = os.path.join(*self.dirs, "-".join(file_ids) + ".pdf")
         if self.llm is None:
-            file_path = self.general.plot_file_llm_aggregate(self.path, base_path)
+            file_path = self.general.plot_file_llm_aggregate(
+                self.path, self.eq_type, base_path
+            )
         else:
-            file_path = self.general.plot_file_for_llm(self.path, self.llm, base_path)
+            file_path = self.general.plot_file_for_llm(
+                self.path, self.eq_type, self.llm, base_path
+            )
         try:
             fig.write_image(ensure_path(file_path), **kwargs)
         except KaleidoError:
@@ -51,23 +63,28 @@ class PlotSaver:
 
 class OutcomeType(Enum):
     ACCURACY = "ACCURACY"
-    LENGTH = "LENGTH"
+    GEN_LENGTH = "GEN_LENGTH"
+    TOT_LENGTH = "TOT_LENGTH"
     SAMPLES = "SAMPLES"
 
     def get_metric(self, outcome: Outcome) -> float | None:
         if self == OutcomeType.ACCURACY:
             return outcome.accuracy
-        elif self == OutcomeType.LENGTH:
-            return outcome.length_mean
+        elif self == OutcomeType.GEN_LENGTH:
+            return outcome.gen_length_mean
+        elif self == OutcomeType.TOT_LENGTH:
+            return outcome.tot_length_mean
         elif self == OutcomeType.SAMPLES:
             return outcome.n
         else:
             raise ValueError(f"Unsupported: {self}")
 
     def has_ci(self) -> bool:
-        if self == OutcomeType.ACCURACY:
-            return True
-        elif self == OutcomeType.LENGTH:
+        if self in [
+            OutcomeType.ACCURACY,
+            OutcomeType.GEN_LENGTH,
+            OutcomeType.TOT_LENGTH,
+        ]:
             return True
         elif self == OutcomeType.SAMPLES:
             return False
@@ -77,20 +94,44 @@ class OutcomeType(Enum):
     def get_ci(self, outcome: Outcome) -> tuple[float, float] | None:
         if self == OutcomeType.ACCURACY:
             return outcome.acc_ci
-        elif self == OutcomeType.LENGTH:
-            return outcome.length_ci
+        elif self == OutcomeType.GEN_LENGTH:
+            return outcome.gen_length_ci
+        elif self == OutcomeType.TOT_LENGTH:
+            return outcome.tot_length_ci
         elif self == OutcomeType.SAMPLES:
             return None
+        else:
+            raise ValueError(f"Unsupported: {self}")
+
+    def get_title_component(self) -> str:
+        if self == OutcomeType.ACCURACY:
+            return "MCQ Accuracy"
+        elif self == OutcomeType.GEN_LENGTH:
+            return "Length of Text Generated After Prefill"
+        elif self == OutcomeType.TOT_LENGTH:
+            return "Total Length of Last Assistant Message"
+        elif self == OutcomeType.SAMPLES:
+            return "Number of Samples Where MCQ Answer Was Given"
         else:
             raise ValueError(f"Unsupported: {self}")
 
     def get_y_axis_title(self) -> str:
         if self == OutcomeType.ACCURACY:
             return "Accuracy (%)"
-        elif self == OutcomeType.LENGTH:
+        elif self in [OutcomeType.GEN_LENGTH, OutcomeType.TOT_LENGTH]:
             return "Length (characters)"
         elif self == OutcomeType.SAMPLES:
             return "Sample Size (count)"
+        else:
+            raise ValueError(f"Unsupported: {self}")
+
+    def get_y_axis_range(self) -> tuple[float | None, float | None]:
+        if self == OutcomeType.ACCURACY:
+            return 0, 100
+        elif self in [OutcomeType.GEN_LENGTH, OutcomeType.TOT_LENGTH]:
+            return None, None
+        elif self == OutcomeType.SAMPLES:
+            return 0, None
         else:
             raise ValueError(f"Unsupported: {self}")
 
@@ -110,8 +151,7 @@ def maybe_init_fig(
             template="simple_white",
             width=1000,
         )
-        if outcome_type == OutcomeType.ACCURACY:
-            fig.update_yaxes(range=[0, 100])
+        fig.update_yaxes(range=outcome_type.get_y_axis_range())
     return fig
 
 
@@ -163,12 +203,17 @@ def add_data_by_keep_p(
     x_axis, y_axis, low_cis, high_cis = [], [], [], []
     for keep_p, outcome in outcomes_by_keep_p:
         outcome = Outcome(**outcome)
+        if outcome.is_blank():
+            continue
         x_axis.append(100 - keep_p)  # Convert keep into reject.
         y_axis.append(outcome_type.get_metric(outcome))
         if outcome.n is not None and outcome_type.has_ci():
             low_ci, high_ci = outcome_type.get_ci(outcome)
             low_cis.append(outcome_type.get_metric(outcome) - low_ci)
             high_cis.append(high_ci - outcome_type.get_metric(outcome))
+    if not x_axis:
+        return False  # No data (meaning every Outcome was blank).
+
     line = dict(width=2)
     if color is not None:
         line["color"] = color
@@ -341,7 +386,8 @@ class CompareManipulations:
             self.plot_saver.set_grouping_dirs(
                 self.outcomes.slice_name, outcome_type.value.title()
             )
-        title = f"{self.dataset.value.title()}/{self.outcomes.slice_name}"
+        title = outcome_type.get_title_component()
+        title += f"  ({self.dataset.value.title()}/{self.outcomes.slice_name})"
         self.fig = maybe_init_fig(outcome_type, fig=self.fig, title=title, re_init=True)
 
     def _maybe_add_manipulation(
@@ -405,36 +451,58 @@ class Analyze:
 
     def run(self):
         for llm in self.general.llms:
-            self.print(f"Loading postprocessing {llm} data...")
-            in_file = self.general.postprocess_file(self.path, llm)
-            outcomes_per_slice = load_dataclass_jsonl(
-                in_file,
-                t=StructuredOutcomes,
-                dacite_config=Config(cast=[Enum, tuple], check_types=False),
-            )
-            self.print("Done.\nPlotting...")
-            plot_saver = PlotSaver(self.general, self.path, llm)
-            for outcomes in outcomes_per_slice:
-                self._do_process_outcomes(outcomes, plot_saver)
-            self.print("Done.")
+            self.print(f"Postprocessing {llm}...")
+            for eq_type in ["all", "intersection"]:
+                self._process_equalization_type(llm, eq_type)
+
+    def _process_equalization_type(self, llm: Nickname, eq_type: str):
+        self.print(f"    Plotting equalization_type='{eq_type}'...")
+        in_file = self.general.postprocess_file(self.path, eq_type, llm)
+        outcomes_per_slice = load_dataclass_jsonl(
+            in_file,
+            t=StructuredOutcomes,
+            dacite_config=Config(cast=[Enum, tuple], check_types=False),
+        )
+        plot_saver = PlotSaver(self.general, self.path, eq_type, llm)
+        for outcomes in outcomes_per_slice:
+            self._do_process_outcomes(outcomes, plot_saver)
+        self.print("    Done.")
 
     def _do_process_outcomes(
         self, outcomes: StructuredOutcomes, plot_saver: PlotSaver
     ) -> None:
-        self.print(f"    Comparing {outcomes.slice_name} manipulations...")
-        for outcome_type in OutcomeType:
+        desc = f"        Comparing {outcomes.slice_name} manipulations"
+        for kwargs in tqdm(list(self._generate_all_compare_manipulations()), desc=desc):
             CompareManipulations(
                 outcomes=outcomes,
                 dataset=self.general.active_dataset,
                 plot_saver=plot_saver,
             ).include_tail_pruning(
-                unit=TailPruningLexicalUnit.NEWLINE, window=10, scaler=1.0
+                unit=kwargs["tail"], window=10, scaler=1.0
             ).include_token_skip(
-                unit=TokenSkipLexicalUnit.NEWLINE
+                unit=kwargs["token"]
             ).include_random(
-                unit=TokenSkipLexicalUnit.NEWLINE
+                unit=kwargs["random"]
             ).include_mid_cut(
-                unit=MidCutpLexicalUnit.NEWLINE
+                unit=kwargs["mid"]
             ).compare_on(
-                outcome_type=outcome_type
+                outcome_type=kwargs["outcome_type"]
             )
+
+    @staticmethod
+    def _generate_all_compare_manipulations():
+        token_to_mid_map = {
+            TokenSkipLexicalUnit.NEWLINE: MidCutpLexicalUnit.NEWLINE,
+            TokenSkipLexicalUnit.SENTENCE: MidCutpLexicalUnit.SENTENCE,
+            TokenSkipLexicalUnit.TOKEN: MidCutpLexicalUnit.TOKEN,
+        }
+        for outcome_type in OutcomeType:
+            for tail in [TailPruningLexicalUnit.NEWLINE, TailPruningLexicalUnit.PEAK]:
+                for token in [TokenSkipLexicalUnit.NEWLINE, TokenSkipLexicalUnit.TOKEN]:
+                    yield dict(
+                        outcome_type=outcome_type,
+                        tail=tail,
+                        token=token,
+                        random=token,
+                        mid=token_to_mid_map[token],
+                    )

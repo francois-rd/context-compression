@@ -8,14 +8,20 @@ from statsmodels.stats.proportion import proportion_confint
 from tqdm import tqdm
 import numpy as np
 
-from ...datasets import DatasetConfigs, DataSlice, SliceName, load_dataset_manager
+from ...datasets import (
+    DatasetConfigs,
+    DatasetName,
+    DataSlice,
+    SliceName,
+    load_dataset_manager,
+)
 from ...io import (
     ConditionalPrinter,
     PathConfig,
     load_dataclass_jsonl,
     save_dataclass_jsonl,
 )
-from ...llms import DerivedData, Inference, Nickname
+from ...llms import DerivedData, Inference, Nickname, PromptData
 from ...manipulations import (
     ManipulationConfigs,
     ManipulationName,
@@ -124,6 +130,9 @@ class Outcome:
     tot_length_mean: float | None = None
     tot_length_ci: tuple[float, float] | None = None
     n: int | None = None
+
+    def is_blank(self):
+        return self == Outcome()
 
     @classmethod
     def from_data(
@@ -276,12 +285,26 @@ class Postprocess:
             manipulations=manipulations,
         )
         self.print = ConditionalPrinter(general.verbose)
+        self.num_preprocess_loads = 0
+        self.missing_output_files = []
+        if general.active_dataset == DatasetName.MISSING:
+            raise ValueError(f"Missing runtime dataset: {general.active_dataset}")
 
     def run(self):
         for llm in self.general.llms:
             for equalization, outcomes in self._process_llm_outputs(llm).items():
                 out_file = self.general.postprocess_file(self.path, equalization, llm)
                 save_dataclass_jsonl(out_file, *outcomes)
+        self.print(
+            "Number of total lengths computed from loading preprocessing:",
+            self.num_preprocess_loads,
+        )
+        if self.missing_output_files:
+            self.print(f"Missing {len(self.missing_output_files)} LLM output files:")
+            for f_name in self.missing_output_files:
+                self.print(f"    {f_name}")
+        else:
+            self.print(f"Missing LLM output files:", len(self.missing_output_files))
 
     def _process_llm_outputs(
         self, llm: Nickname
@@ -292,7 +315,7 @@ class Postprocess:
         inference_ids = []
         self.print("    Gathering intersection of all valid inferences...")
         for stp in tqdm(self.stp_db.get_all_slice_transform_products()):
-            inferences = self._preprocess_inferences(llm, stp)
+            inferences = self._preprocess_inferences(llm, stp, validity_check_only=True)
             if inferences is None:
                 continue
             inference_ids.append({i.prompt_data.instance_id for i in inferences})
@@ -325,10 +348,15 @@ class Postprocess:
         )
 
     def _preprocess_inferences(
-        self, llm: Nickname, stp: SliceTransformProduct
+        self,
+        llm: Nickname,
+        stp: SliceTransformProduct,
+        validity_check_only: bool = False,
     ) -> list[Inference] | None:
         in_file = self.general.llm_output_file(self.path, stp, llm)
         if not os.path.exists(in_file):
+            if validity_check_only:
+                self.missing_output_files.append(in_file)
             return None
         instances = {i.instance_id: i for i in stp.data_slice.instances}
         correct_key = DerivedData.CORRECTNESS.to_key()
@@ -340,6 +368,9 @@ class Postprocess:
             result = inference.parser_result
             if result is None:
                 continue
+            kept_inferences.append(inference)
+            if validity_check_only:
+                continue
             # Correctness.
             correct = instance.is_correct(result.output)
             inference.raw_llm_output.derived_data[correct_key] = correct
@@ -348,10 +379,19 @@ class Postprocess:
             inference.raw_llm_output.derived_data[gen_len_key] = gen_len
             # Total assistant message text length.
             tot_len = inference.prompt_data.flow_through_data.get(tot_len_key, -1)
-            if tot_len > 0:
-                tot_len += gen_len
-            inference.raw_llm_output.derived_data[tot_len_key] = tot_len
-            kept_inferences.append(inference)
+            if tot_len < 0:
+                needs_tot.append(inference)
+            else:
+                inference.raw_llm_output.derived_data[tot_len_key] = tot_len + gen_len
+        if not validity_check_only:
+            self.num_preprocess_loads += 1
+            f = self.general.prompt_file(self.path, stp=stp, llm=llm)
+            prompts = {p.instance_id: p for p in load_dataclass_jsonl(f, t=PromptData)}
+            for inference in needs_tot:
+                prompt = prompts[inference.prompt_data.instance_id]
+                tot_len = prompt.flow_through_data[tot_len_key]
+                gen_len = inference.raw_llm_output.derived_data[gen_len_key]
+                inference.raw_llm_output.derived_data[tot_len_key] = tot_len + gen_len
         return kept_inferences
 
     @staticmethod

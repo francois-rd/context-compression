@@ -85,6 +85,12 @@ class GeneralConfig:
     # Which LLMs to include in the analysis.
     llms: list[Nickname] = field(default_factory=list)
 
+    def prompt_file(
+        self, path: PathConfig, stp: SliceTransformProduct, llm: Nickname | None = None
+    ) -> str:
+        llm = llm or self.active_llm
+        return self._get_file_or_dir_base(path, "prompt", stp, flatten(llm)) + ".jsonl"
+
     def llm_output_file(
         self, path: PathConfig, stp: SliceTransformProduct, llm: Nickname | None = None
     ) -> str:
@@ -94,39 +100,50 @@ class GeneralConfig:
     def postprocess_file(
         self, path: PathConfig, equalization_type: str, llm: Nickname
     ) -> str:
-        return str(
-            os.path.join(
-                path.postprocess_dir,
-                self.active_dataset.value,
-                equalization_type,
-                flatten(llm) + ".jsonl",
-            )
+        return self._join(
+            path.postprocess_dir,
+            self.active_dataset.value,
+            equalization_type,
+            flatten(llm) + ".jsonl",
         )
 
-    def plot_file_for_llm(self, path: PathConfig, llm: Nickname, base_path: str) -> str:
-        return str(
-            os.path.join(
-                path.plots_dir, self.active_dataset.value, flatten(llm), base_path
-            )
+    def plot_file_for_llm(
+        self, path: PathConfig, equalization_type: str, llm: Nickname, base_path: str
+    ) -> str:
+        return self._join(
+            path.plots_dir,
+            equalization_type,
+            self.active_dataset.value,
+            flatten(llm),
+            base_path,
         )
 
-    def plot_file_llm_aggregate(self, path: PathConfig, base_path: str) -> str:
-        return str(os.path.join(path.plots_dir, self.active_dataset.value, base_path))
+    def plot_file_llm_aggregate(
+        self, path: PathConfig, equalization_type: str, base_path: str
+    ) -> str:
+        return self._join(
+            path.plots_dir,
+            equalization_type,
+            self.active_dataset.value,
+            base_path,
+        )
 
-    @staticmethod
     def _get_file_or_dir_base(
+        self,
         path: PathConfig,
         command: str,
         stp: SliceTransformProduct,
         *args,
     ) -> str:
-        return str(
-            os.path.join(
-                path.transforms_dir,
-                stp.transform.get_path_dir(),
-                command,
-                stp.data_slice.dataset_name.value,
-                stp.data_slice.slice_name,
-                *args,
-            )
+        return self._join(
+            path.transforms_dir,
+            stp.transform.get_path_dir(),
+            command,
+            stp.data_slice.dataset_name.value,
+            stp.data_slice.slice_name,
+            *args,
         )
+
+    @staticmethod
+    def _join(arg, *args) -> str:
+        return str(os.path.join(arg, *args))
