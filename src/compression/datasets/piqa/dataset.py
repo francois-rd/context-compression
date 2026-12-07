@@ -92,7 +92,7 @@ class PiqaLoader:
             surfacer_separator="\n",
             prefix_surfacer=None,
             qa_data_surfacer=PiqaQADataSurfacer(
-                prefix="\nGoal: ",
+                prefix="Goal: ",
                 goal_answer_separator="\n",
                 answer_choice_separator="\n",
                 answer_choice_formatter="{}: {}",
