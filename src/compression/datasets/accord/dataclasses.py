@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 
-Label = str
-Term = str
+AccordLabel = str
+AccordTerm = str
 Relation = str
 
 AccordID = str
@@ -9,7 +9,7 @@ CaseID = int
 StatementID = str
 CsqaID = str
 
-StatementKey = tuple[Term, Term, Relation]
+StatementKey = tuple[AccordTerm, AccordTerm, Relation]
 
 
 @dataclass
@@ -41,8 +41,8 @@ class Statement:
     """
 
     surface_form: str
-    source_term: Term
-    target_term: Term
+    source_term: AccordTerm
+    target_term: AccordTerm
     relation_type: Relation
 
     def to_key(self) -> StatementKey:
@@ -50,7 +50,7 @@ class Statement:
 
 
 @dataclass
-class MetaData:
+class AccordMetaData:
     """
     Dataclass to store all instance meta-data.
 
@@ -72,20 +72,20 @@ class MetaData:
     id: AccordID
     qa_id: CsqaID
     question: str
-    answer_choices: dict[Label, Term]
-    label: Label
+    answer_choices: dict[AccordLabel, AccordTerm]
+    label: AccordLabel
     pairing: Pairing | None
     reduction_cases: dict[StatementID, CaseID] | None
-    statements: dict[Label, dict[StatementID, Statement]]
+    statements: dict[AccordLabel, dict[StatementID, Statement]]
     statements_ordering: list[list]
 
-    def is_factual(self, csqa_label: Label) -> bool:
+    def is_factual(self, csqa_label: AccordLabel) -> bool:
         return csqa_label == self.label
 
     def is_baseline(self) -> bool:
         return self.reduction_cases is None
 
-    def get_statement(self, ordering: tuple[Label, StatementID]) -> Statement:
+    def get_statement(self, ordering: tuple[AccordLabel, StatementID]) -> Statement:
         """Returns a specific statement based on an ordering tuple entry."""
         return self.statements[ordering[0]][ordering[1]]
 
@@ -103,8 +103,8 @@ class AccordInstance:
     """
 
     text: str
-    csqa_label: Label
-    meta_data: MetaData
+    csqa_label: AccordLabel
+    meta_data: AccordMetaData
 
     def is_factual(self) -> bool:
         return self.meta_data.is_factual(self.csqa_label)
@@ -200,6 +200,6 @@ class CsqaBase:
 
     identifier: CsqaID
     question: str
-    correct_answer_label: Label
-    answer_choices: dict[Label, Term]
+    correct_answer_label: AccordLabel
+    answer_choices: dict[AccordLabel, AccordTerm]
     pairing_templates: list[dict]

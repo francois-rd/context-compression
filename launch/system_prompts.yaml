@@ -7,3 +7,11 @@ prompts:
     You are a helpful assistant in a reasoning task.
   accord_general_zero_cot: >-
     You are a helpful assistant in a reasoning task.
+  fake_pedia_plain: >-
+    You are a helpful assistant in a reasoning task.
+  fake_pedia_zero_cot: >-
+    You are a helpful assistant in a reasoning task.
+  piqa_plain: >-
+    You are a helpful assistant in a reasoning task.
+  piqa_zero_cot: >-
+    You are a helpful assistant in a reasoning task.

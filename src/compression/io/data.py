@@ -1,4 +1,4 @@
-from typing import Any, Callable, Iterable, Optional, Type, TypeVar
+from typing import Any, Callable, Iterable, Type, TypeVar
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from enum import Enum
@@ -34,7 +34,7 @@ class Walk:
         self,
         new_root: str,
         do_ensure_path: bool = False,
-        ext: Optional[str] = None,
+        ext: str | None = None,
     ) -> str:
         """
         Convenience method for remapping the 'base' to a new root and possibly
@@ -65,7 +65,7 @@ def to_upper(s: str) -> str:
 def enum_from_str(
     enum_type: Type[EnumSubType],
     s: str,
-    to_name: Optional[Callable[[str], str]] = to_upper,
+    to_name: Callable[[str], str] | None = to_upper,
 ) -> EnumSubType:
     """
     Returns the member of 'E' whose name is 's' or is to_name(s) if 'to_name' not None.
@@ -187,10 +187,14 @@ def to_dicts(
     return [asdict(o, dict_factory=dict_factory) for o in objs]
 
 
-def load_lines(file_path: str) -> list[str]:
-    """Loads each line from the file path, one string per line."""
+def load_lines(
+    file_path: str, line_processor: Callable[[str], str] | None = None
+) -> list[str]:
+    """Loads each line from the file path, one string per line. Optionally processed."""
     with open(file_path, "r", encoding="utf-8") as f:
-        return f.readlines()
+        if line_processor is None:
+            return f.readlines()
+        return [line_processor(line) for line in f.readlines()]
 
 
 def load_json(file_path: str, **kwargs) -> Any:
@@ -278,7 +282,7 @@ def load_records_csv(file_path: str, **kwargs) -> list[dict]:
 
 def walk_files(
     root: str,
-    on_error: Optional[Callable[[OSError], Any]] = None,
+    on_error: Callable[[OSError], Any] | None = None,
     follow_links: bool = False,
 ) -> Iterable[Walk]:
     """Performs os.walk. Skips directories. Yields a 'Walk' for each file."""

@@ -23,7 +23,7 @@ class PathConfig:
     results_dir: str = "${data_dir}/results"
 
     # ACCORD dataset directory, in the same format as the original ACCORD paper.
-    accord_dir: str = "${resources_dir}/ACCORD"
+    accord_dir: str = "${resources_dir}/ACCORD-small"
 
     # ACCORD reductions/surface forms dataset file, in the same format as the
     # original ACCORD paper.
@@ -49,6 +49,21 @@ class PathConfig:
 
     # ACCORD tree size 5 dataset file, in the same format as the original ACCORD paper.
     accord_tree_size_5_file: str = "${accord_dir}/5.jsonl"
+
+    # FakePedia dataset directory, in the same format as the original FakePedia paper.
+    fake_pedia_dir: str = "${resources_dir}/FakePedia"
+
+    # Multi-hop FakePedia file in the same format as the original FakePedia paper.
+    fake_pedia_file: str = "${fake_pedia_dir}/multihop_fakepedia.json"
+
+    # PIQA dataset directory, in the same format as the original PIQA paper.
+    piqa_dir: str = "${resources_dir}/PIQA"
+
+    # PIQA validation input data file in the same format as the original PIQA paper.
+    piqa_input_file: str = "${piqa_dir}/piqa-valid.jsonl"
+
+    # PIQA validation output data file in the same format as the original PIQA paper.
+    piqa_output_file: str = "${piqa_dir}/piqa-valid-labels.lst"
 
     # Top-level result directory for all applied transforms
     transforms_dir: str = "${results_dir}/transforms"

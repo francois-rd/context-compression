@@ -1,19 +1,19 @@
 import re
 
-from .dataclasses import CaseLink, MetaData, SurfaceForms
+from .dataclasses import CaseLink, AccordMetaData, SurfaceForms
 
 
-class Surfacer:
+class AccordSurfacer:
     """A Surfacer converts data to a text string, optionally preceded with a prefix."""
 
     def __init__(self, prefix: str):
         self.prefix = prefix
 
-    def __call__(self, meta_data: MetaData, *args, **kwargs) -> str:
+    def __call__(self, meta_data: AccordMetaData, *args, **kwargs) -> str:
         raise NotImplementedError
 
 
-class TextSurfacer(Surfacer):
+class TextSurfacer(AccordSurfacer):
     """Surfaces the given text preceded with the given prefix."""
 
     def __init__(self, prefix: str, text: str):
@@ -24,7 +24,7 @@ class TextSurfacer(Surfacer):
         return self.prefix + self.text
 
 
-class TermSurfacer(Surfacer):
+class TermSurfacer(AccordSurfacer):
     """Surfaces a term preceded and succeeded with the given prefix and suffix."""
 
     def __init__(self, prefix: str, suffix: str):
@@ -38,19 +38,19 @@ class TermSurfacer(Surfacer):
         return self.prefix + kwargs["term"] + self.suffix
 
 
-class StatementSurfacer(Surfacer):
+class StatementSurfacer(AccordSurfacer):
     """
     Surfaces a complete Statement using the given term surfacer and surface form
     registry preceded with the given prefix.
     """
 
-    def __init__(self, prefix: str, term_surfacer: Surfacer, forms: SurfaceForms):
+    def __init__(self, prefix: str, term_surfacer: AccordSurfacer, forms: SurfaceForms):
         super().__init__(prefix)
         self.surfacer = term_surfacer
         self.forms = forms
         self.pos_neg_pattern = re.compile(r"(\[\[(.*?)\|(.*?)]])")
 
-    def __call__(self, meta_data: MetaData, *args, **kwargs) -> str:
+    def __call__(self, meta_data: AccordMetaData, *args, **kwargs) -> str:
         """NOTE: "kwargs" should contain an "ordering" for the Statement to process."""
         # Grab the statement based on the ordering.
         if "ordering" not in kwargs:
@@ -104,7 +104,7 @@ class StatementSurfacer(Surfacer):
         return self.prefix + text
 
 
-class OrderingSurfacer(Surfacer):
+class OrderingSurfacer(AccordSurfacer):
     """
     Surfaces all Statements based on the ordering in the MetaData using the given
     statement surfacer. Each statement is separated with the given statement separator
@@ -115,13 +115,13 @@ class OrderingSurfacer(Surfacer):
         self,
         prefix: str,
         statement_separator: str,
-        statement_surfacer: Surfacer,
+        statement_surfacer: AccordSurfacer,
     ):
         super().__init__(prefix)
         self.surfacer = statement_surfacer
         self.separator = statement_separator
 
-    def __call__(self, meta_data: MetaData, *args, **kwargs) -> str:
+    def __call__(self, meta_data: AccordMetaData, *args, **kwargs) -> str:
         return self.prefix + self.separator.join(
             [
                 self.surfacer(meta_data, *args, **kwargs, ordering=ordering)
@@ -130,7 +130,7 @@ class OrderingSurfacer(Surfacer):
         )
 
 
-class QADataSurfacer(Surfacer):
+class AccordQADataSurfacer(AccordSurfacer):
     """
     Surfaces all QA instance data. The question and answer choices are separated with
     the given question answer separator. Each answer choice is separated with the given
@@ -150,7 +150,7 @@ class QADataSurfacer(Surfacer):
         self.answer_choice_separator = answer_choice_separator
         self.answer_choice_formatter = answer_choice_formatter
 
-    def __call__(self, meta_data: MetaData, *args, **kwargs) -> str:
+    def __call__(self, meta_data: AccordMetaData, *args, **kwargs) -> str:
         answer_choices = [
             self.answer_choice_formatter.format(label, term)
             for label, term in meta_data.answer_choices.items()
@@ -163,7 +163,7 @@ class QADataSurfacer(Surfacer):
         )
 
 
-class InstanceSurfacer(Surfacer):
+class AccordInstanceSurfacer(AccordSurfacer):
     """
     Surfaces an Instance using all its MetaData. The prefix surfacer can be used to
     prefix the main instance data with some text (for example, with an instruction
@@ -179,10 +179,10 @@ class InstanceSurfacer(Surfacer):
         self,
         prefix: str,
         surfacer_separator: str,
-        prefix_surfacer: Surfacer | None,
-        ordering_surfacer: Surfacer | None,
-        qa_data_surfacer: Surfacer | None,
-        suffix_surfacer: Surfacer | None,
+        prefix_surfacer: AccordSurfacer | None,
+        ordering_surfacer: AccordSurfacer | None,
+        qa_data_surfacer: AccordSurfacer | None,
+        suffix_surfacer: AccordSurfacer | None,
     ):
         super().__init__(prefix)
         self.surfacer_separator = surfacer_separator
@@ -197,7 +197,7 @@ class InstanceSurfacer(Surfacer):
             suffix_surfacer,
         ]
 
-    def __call__(self, meta_data: MetaData, *args, **kwargs) -> str:
+    def __call__(self, meta_data: AccordMetaData, *args, **kwargs) -> str:
         def fn_caller(fn):
             return fn(meta_data, *args, **kwargs)
 

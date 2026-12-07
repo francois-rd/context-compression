@@ -18,6 +18,8 @@ from ...transforms import SliceTransformProduct, TransformName
 @dataclass
 class AnalysisDatasetNameToSliceMap:
     accord: list[SliceName] = field(default_factory=list)
+    fake_pedia: list[SliceName] = field(default_factory=list)
+    piqa: list[SliceName] = field(default_factory=list)
 
     def get_slice_names(self, dataset_name: DatasetName) -> list[SliceName]:
         return getattr(self, dataset_name.value.lower())

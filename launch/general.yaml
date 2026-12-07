@@ -18,6 +18,8 @@ active_parser: simple_mcq
 # Analysis fields.
 data_slices:  # Also used in Preprocessing.
   accord: [F0, F1, AF1, F2, AF2, F3, AF3, F4, AF4, F5, AF5]
+  fake_pedia: [F, NF]
+  piqa: [valid]
 transforms: [PLAIN, ZERO_COT, FORCED_COT]
 manipulations:
   forced_cot: [MID_CUT, TOKEN_SKIP, TAIL_PRUNING]

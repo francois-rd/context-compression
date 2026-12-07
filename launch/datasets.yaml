@@ -1,2 +1,7 @@
 accord:
   trim_indicator: "Question:"
+fake_pedia:
+  trim_indicator: "Query:"
+  seed_for_answer_ordering: 314159
+piqa:
+  trim_indicator: "Goal:"

@@ -12,6 +12,11 @@ accord_tree_size_2_file: ${accord_dir}/2.jsonl
 accord_tree_size_3_file: ${accord_dir}/3.jsonl
 accord_tree_size_4_file: ${accord_dir}/4.jsonl
 accord_tree_size_5_file: ${accord_dir}/5.jsonl
+fake_pedia_dir: ${resources_dir}/FakePedia
+fake_pedia_file: ${fake_pedia_dir}/multihop_fakepedia.json
+piqa_dir: ${resources_dir}/PIQA
+piqa_input_file: ${piqa_dir}/piqa-valid.jsonl
+piqa_output_file: ${piqa_dir}/piqa-valid-labels.lst
 transforms_dir: ${results_dir}/transform
 postprocess_dir: ${results_dir}/postprocess
 plots_dir: ${results_dir}/plots

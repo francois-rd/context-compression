@@ -21,6 +21,8 @@ class Instance:
 class DatasetName(Enum):
     MISSING = "MISSING"
     ACCORD = "ACCORD"
+    FAKE_PEDIA = "FAKE_PEDIA"
+    PIQA = "PIQA"
 
 
 class DataSlice:

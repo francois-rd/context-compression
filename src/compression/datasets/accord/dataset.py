@@ -17,16 +17,16 @@ from ..base import (
 
 from .dataclasses import (
     AccordInstance,
+    AccordLabel,
+    AccordMetaData,
     CaseLink,
     CsqaBase,
-    Label,
-    MetaData,
     SurfaceForms,
 )
 from .surfacer import (
-    InstanceSurfacer,
+    AccordInstanceSurfacer,
+    AccordQADataSurfacer,
     OrderingSurfacer,
-    QADataSurfacer,
     StatementSurfacer,
     TermSurfacer,
 )
@@ -80,11 +80,11 @@ class AccordSubset(Enum):
 
 @dataclass
 class AccordWrapperForInstance(Instance):
-    csqa_label: Label = field(default=None)
-    meta_data: MetaData = field(default=None)
+    csqa_label: AccordLabel = field(default=None)
+    meta_data: AccordMetaData = field(default=None)
 
     def is_correct(self, llm_answer: Any) -> bool:
-        if not isinstance(llm_answer, Label):
+        if not isinstance(llm_answer, AccordLabel):
             raise ValueError(
                 f"Instance {self.instance_id}: llm output is not a Label: {llm_answer}"
             )
@@ -97,7 +97,6 @@ class AccordDataSlice(DataSlice):
         name: SliceName,
         dataset_name: DatasetName,
         subset: AccordSubset,
-        factuality: AccordFactuality,
         instances: list[AccordInstance],
     ):
         wrapped = [
@@ -114,7 +113,6 @@ class AccordDataSlice(DataSlice):
         ]
         super().__init__(name, dataset_name, wrapped)
         self.subset = subset
-        self.factuality = factuality
 
     def get_prompt_key(self) -> PromptKey:
         subset_key = "baseline" if self.subset == AccordSubset.BASELINE else "general"
@@ -135,12 +133,12 @@ class AccordLoader:
         self.data_file = subset.get_meta_data_file(path)
         self.forms_file = subset.get_reductions_file(path)
         self.csqa_file = path.accord_csqa_file
-        self.surfacer: InstanceSurfacer | None = None
+        self.surfacer: AccordInstanceSurfacer | None = None
         self.is_factual = factuality.is_factual()
 
     def load(self) -> AccordDataSlice:
         self.surfacer = self._create_surfacer()
-        meta_datas = load_dataclass_jsonl(self.data_file, t=MetaData)
+        meta_datas = load_dataclass_jsonl(self.data_file, t=AccordMetaData)
         csqa = load_dataclass_jsonl(self.csqa_file, t=CsqaBase)
         csqa = {instance.identifier: instance for instance in csqa}
         instances = [
@@ -152,7 +150,6 @@ class AccordLoader:
             name=self.slice_name,
             dataset_name=DatasetName.ACCORD,
             subset=self.subset,
-            factuality=self.factuality,
             instances=instances,
         )
 
@@ -182,7 +179,7 @@ class AccordLoader:
             forms.register(cl, r["relation2_surface_form"])
         return forms
 
-    def _create_surfacer(self) -> InstanceSurfacer:
+    def _create_surfacer(self) -> AccordInstanceSurfacer:
         """
         Creates an InstanceSurfacer with all config parameters matching those used
         to generate and evaluate ACCORD_CSQA from the ACCORD paper.
@@ -199,12 +196,12 @@ class AccordLoader:
                     forms=forms,
                 ),
             )
-        return InstanceSurfacer(
+        return AccordInstanceSurfacer(
             prefix="",
             surfacer_separator="\n",
             prefix_surfacer=None,
             ordering_surfacer=ordering_surfacer,
-            qa_data_surfacer=QADataSurfacer(
+            qa_data_surfacer=AccordQADataSurfacer(
                 prefix="Question:\n",
                 question_answer_separator="\n",
                 answer_choice_separator="    ",

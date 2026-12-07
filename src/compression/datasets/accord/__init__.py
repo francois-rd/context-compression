@@ -1,17 +1,17 @@
 from .dataclasses import (
     AccordID,
     AccordInstance,
+    AccordLabel,
+    AccordMetaData,
+    AccordTerm,
     CaseID,
     CaseLink,
-    Label,
-    MetaData,
     Pairing,
     Relation,
     Statement,
     StatementID,
     StatementKey,
     SurfaceForms,
-    Term,
     CsqaID,
     CsqaBase,
 )
@@ -25,11 +25,11 @@ from .dataset import (
     AccordSubset,
 )
 from .surfacer import (
-    InstanceSurfacer,
+    AccordInstanceSurfacer,
+    AccordQADataSurfacer,
+    AccordSurfacer,
     OrderingSurfacer,
-    QADataSurfacer,
     StatementSurfacer,
-    Surfacer,
     TermSurfacer,
     TextSurfacer,
 )
