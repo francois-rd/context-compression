@@ -283,3 +283,81 @@ launch-infer-all-manipulations-accord-dummy () {
 launch-infer-all-manipulations-accord-openai () {
   _launch-infer-all-manipulations-accord -i OPENAI "$@"
 }
+
+_launch-infer-baseline-transforms-fake-pedia () {
+  for slice in F NF ; do
+    echo active_data_slice="$slice"
+    if ! \
+      _launch-infer-baseline-transforms "$1" "$2" -d FAKE_PEDIA -s "$slice" "${@:3}"
+    then
+      return 1
+    fi
+  done
+}
+export -f _launch-infer-baseline-transforms-fake-pedia
+
+launch-infer-baseline-transforms-fake-pedia-dummy () {
+  _launch-infer-baseline-transforms-fake-pedia -i DUMMY "$@"
+}
+
+launch-infer-baseline-transforms-fake-pedia-openai () {
+  _launch-infer-baseline-transforms-fake-pedia -i OPENAI "$@"
+}
+
+_launch-infer-all-manipulations-fake-pedia () {
+  for slice in F NF ; do
+    echo active_data_slice="$slice"
+    if ! \
+      _launch-infer-all-manipulations "$1" "$2" -d FAKE_PEDIA -s "$slice" "${@:3}"
+    then
+      return 1
+    fi
+  done
+}
+export -f _launch-infer-all-manipulations-fake-pedia
+
+launch-infer-all-manipulations-fake-pedia-dummy () {
+  _launch-infer-all-manipulations-fake-pedia -i DUMMY "$@"
+}
+
+launch-infer-all-manipulations-fake-pedia-openai () {
+  _launch-infer-all-manipulations-fake-pedia -i OPENAI "$@"
+}
+
+_launch-infer-baseline-transforms-piqa () {
+  slice=valid
+  echo active_data_slice="$slice"
+  if ! \
+    _launch-infer-baseline-transforms "$1" "$2" -d PIQA -s "$slice" "${@:3}"
+  then
+    return 1
+  fi
+}
+export -f _launch-infer-baseline-transforms-piqa
+
+launch-infer-baseline-transforms-piqa-dummy () {
+  _launch-infer-baseline-transforms-piqa -i DUMMY "$@"
+}
+
+launch-infer-baseline-transforms-piqa-openai () {
+  _launch-infer-baseline-transforms-piqa -i OPENAI "$@"
+}
+
+_launch-infer-all-manipulations-piqa () {
+  slice=valid
+  echo active_data_slice="$slice"
+  if ! \
+    _launch-infer-all-manipulations "$1" "$2" -d PIQA -s "$slice" "${@:3}"
+  then
+    return 1
+  fi
+}
+export -f _launch-infer-all-manipulations-piqa
+
+launch-infer-all-manipulations-piqa-dummy () {
+  _launch-infer-all-manipulations-piqa -i DUMMY "$@"
+}
+
+launch-infer-all-manipulations-piqa-openai () {
+  _launch-infer-all-manipulations-piqa -i OPENAI "$@"
+}
