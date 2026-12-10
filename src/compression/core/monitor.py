@@ -1,4 +1,5 @@
 from vec_inf.client.api import VecInfClient, ModelStatus
+from vec_inf.client._exceptions import SlurmJobError  # noqa
 from retry import retry
 
 from ..io import get_logger
@@ -10,7 +11,7 @@ def await_server(
     if logger_name:
         get_logger(logger_name).info("Starting server monitoring...")
 
-    @retry(exceptions=AssertionError, delay=delay)
+    @retry(exceptions=(AssertionError, SlurmJobError), delay=delay)
     def assert_ready():
         client = VecInfClient()
         assert client.get_status(slurm_job_id).server_status == ModelStatus.READY
