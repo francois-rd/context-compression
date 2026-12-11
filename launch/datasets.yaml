@@ -3,5 +3,7 @@ accord:
 fake_pedia:
   trim_indicator: "Query:"
   seed_for_answer_ordering: 314159
+  seed_for_subsampling: 42
+  subsampling_fraction: 0.25
 piqa:
   trim_indicator: "Goal:"

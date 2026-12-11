@@ -28,6 +28,8 @@ from .surfacer import (
 @dataclass
 class FakePediaConfig(DatasetConfig):
     seed_for_answer_ordering: int = 314159
+    seed_for_subsampling: int = 42
+    subsampling_fraction: float = 0.25
 
 
 class FakePediaFactuality(Enum):
@@ -62,7 +64,7 @@ class FakePediaDataSlice(DataSlice):
         instances: list[FakePediaInstance],
     ):
         wrapped = []
-        for instance in instances:
+        for i, instance in enumerate(instances):
             if factuality == FakePediaFactuality.F:
                 correct_label = instance.meta_data.fact_parent.object
             elif factuality == FakePediaFactuality.NF:
@@ -70,7 +72,7 @@ class FakePediaDataSlice(DataSlice):
             else:
                 raise ValueError(f"Unsupported: {factuality}")
             wrapper = FakePediaWrapperForInstance(
-                instance_id=f"{instance.meta_data.rel_p_id}_{factuality.value}",
+                instance_id=f"{instance.meta_data.rel_p_id}_{i}_{factuality.value}",
                 core_text=instance.text,
                 flow_through_data=dict(
                     answer_choices=instance.meta_data.get_answer_choices(),
@@ -91,18 +93,27 @@ class FakePediaLoader:
         slice_name: SliceName,
         factuality: FakePediaFactuality,
         path: PathConfig,
-        seed: int,
+        cfg: FakePediaConfig,
     ):
         self.slice_name = slice_name
         self.factuality = factuality
         self.data_file = path.fake_pedia_file
-        self.rng = np.random.default_rng(seed)
+        self.cfg = cfg
+        self.rng = np.random.default_rng(cfg.seed_for_answer_ordering)
         self.is_factual = factuality.is_factual()
         self.surfacer: FakePediaInstanceSurfacer = self._create_surfacer()
 
     def load(self) -> FakePediaDataSlice:
+        # Load MetaData, keeping only an ordered subsample.
+        mds = [FakePediaMetaData(**kwargs) for kwargs in load_json(self.data_file)]
+        keep_n = int(self.cfg.subsampling_fraction * len(mds))
+        rng = np.random.default_rng(self.cfg.seed_for_subsampling)
+        indices = rng.choice(len(mds), size=keep_n, replace=False)
+        mds = [mds[i] for i in sorted(indices)]
+
+        # Create Instances from the ordered subsample of MetaData.
         instances = []
-        for md in [FakePediaMetaData(**kwargs) for kwargs in load_json(self.data_file)]:
+        for md in mds:
             label_order = self.rng.permutation(list(md.get_answer_choices().keys()))
             instance = FakePediaInstance(
                 text=self.surfacer(md, self.is_factual, label_order=label_order),
@@ -110,6 +121,8 @@ class FakePediaLoader:
                 meta_data=md,
             )
             instances.append(instance)
+
+        # Collate Instances into DataSlice.
         return FakePediaDataSlice(
             name=self.slice_name,
             dataset_name=DatasetName.FAKE_PEDIA,
@@ -140,10 +153,10 @@ class FakePediaLoader:
 class FakePediaSliceManager(DataSliceManager):
     factuality: FakePediaFactuality
     path: PathConfig
-    seed: int
+    cfg: FakePediaConfig
 
     def load(self, *_, **__) -> DataSlice:
-        return FakePediaLoader(self.name, self.factuality, self.path, self.seed).load()
+        return FakePediaLoader(self.name, self.factuality, self.path, self.cfg).load()
 
 
 class FakePediaDatasetManager(DatasetManager):
@@ -154,7 +167,7 @@ class FakePediaDatasetManager(DatasetManager):
                 name=f"{factuality.value}",
                 factuality=factuality,
                 path=path,
-                seed=cfg.seed_for_answer_ordering,
+                cfg=cfg,
             )
             slices.append(data_slice)
         super().__init__(cfg=cfg, data_slices=slices)
