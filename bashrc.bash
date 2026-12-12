@@ -39,6 +39,7 @@ preprocess
 infer
 postprocess
 analyze
+plot
 test.launch
 " launch
 
