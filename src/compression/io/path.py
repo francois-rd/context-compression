@@ -71,5 +71,8 @@ class PathConfig:
     # Top-level result directory for all inference postprocessing data.
     postprocess_dir: str = "${results_dir}/postprocess"
 
-    # Top-level result directory for all inference postprocessing data.
+    # Top-level result directory for all inference visualizations.
     plots_dir: str = "${results_dir}/plots"
+
+    # Top-level result directory for all inference statistical analysis.
+    stats_dir: str = "${results_dir}/stats"

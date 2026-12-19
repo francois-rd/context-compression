@@ -20,3 +20,4 @@ piqa_output_file: ${piqa_dir}/piqa-valid-labels.lst
 transforms_dir: ${results_dir}/transform
 postprocess_dir: ${results_dir}/postprocess
 plots_dir: ${results_dir}/plots
+stats_dir: ${results_dir}/stats

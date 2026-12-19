@@ -1,23 +1,27 @@
 from dataclasses import dataclass, field
 from collections import Counter
+from enum import Enum
 import os
 
 from coma import command
 from scipy.stats import sem, t as t_dist
 from statsmodels.stats.proportion import proportion_confint
 from tqdm import tqdm
+import pandas as pd
 import numpy as np
 
 from ...datasets import (
     DatasetConfigs,
     DatasetName,
     DataSlice,
+    InstanceID,
     SliceName,
     load_dataset_manager,
 )
 from ...io import (
     ConditionalPrinter,
     PathConfig,
+    ensure_path,
     load_dataclass_jsonl,
     save_dataclass_jsonl,
 )
@@ -265,6 +269,106 @@ class StructuredOutcomes:
             raise ValueError(f"Unsupported: {manipulation.name}")
 
 
+class Cols(Enum):
+    SLICE_NAME = "SliceName"
+    ATTR_NAME = "AttrName"
+    KEEP_P = "KeepP"
+    INSTANCE_ID = "InstanceID"
+    SCORE = "Score"
+    GEN_LEN = "GenLen"
+    TOT_LEN = "TotLen"
+
+    @classmethod
+    def get_attr_name_from(cls, stp: SliceTransformProduct) -> str:
+        transform_name = stp.transform.name
+        if transform_name == TransformName.PLAIN:
+            return cls.get_plain_attr_name()
+        elif transform_name == TransformName.ZERO_COT:
+            return cls.get_zero_cot_attr_name()
+        elif transform_name == TransformName.FORCED_COT:
+            return cls._get_attr_name_and_keep_p(stp)[0]
+        else:
+            raise ValueError(f"Unsupported: {transform_name}")
+
+    @staticmethod
+    def get_plain_attr_name() -> str:
+        return TransformName.PLAIN.value.lower()
+
+    @staticmethod
+    def get_zero_cot_attr_name() -> str:
+        return TransformName.ZERO_COT.value.lower()
+
+    @staticmethod
+    def get_tail_pruning_attr_name(
+        unit: TailPruningLexicalUnit, window: WINDOW = 10, scaler: SCALER = 1.0
+    ) -> str:
+        attr_name = "tail_pruning_" + unit.value.lower()
+        if unit in [
+            TailPruningLexicalUnit.NEWLINE,
+            TailPruningLexicalUnit.SENTENCE,
+        ]:
+            return attr_name
+        elif unit == TailPruningLexicalUnit.PEAK:
+            return f"{attr_name}_{window}_{scaler}"
+        else:
+            raise ValueError(f"Unsupported: {unit}")
+
+    @staticmethod
+    def get_token_skip_attr_name(unit: TokenSkipLexicalUnit) -> str:
+        return "token_skip_" + unit.value.lower()
+
+    @staticmethod
+    def get_random_attr_name(unit: TokenSkipLexicalUnit) -> str:
+        return "random_" + unit.value.lower()
+
+    @staticmethod
+    def get_mid_cut_attr_name(unit: MidCutpLexicalUnit) -> str:
+        return "mid_cut_" + unit.value.lower()
+
+    @classmethod
+    def get_keep_p_from(cls, stp: SliceTransformProduct) -> KEEP_P:
+        transform_name = stp.transform.name
+        if transform_name == TransformName.PLAIN:
+            return 0.0
+        elif transform_name == TransformName.ZERO_COT:
+            return 1.0
+        elif transform_name == TransformName.FORCED_COT:
+            return cls._get_attr_name_and_keep_p(stp)[1]
+        else:
+            raise ValueError(f"Unsupported: {transform_name}")
+
+    @classmethod
+    def _get_attr_name_and_keep_p(
+        cls, stp: SliceTransformProduct
+    ) -> tuple[str, KEEP_P]:
+        manipulation = stp.transform.get_manipulation()
+        if manipulation is None:
+            raise ValueError(f"Missing Manipulation for: {TransformName.FORCED_COT}")
+        elif manipulation.name == ManipulationName.TOKEN_SKIP:
+            cfg = manipulation.cfg
+            unit: TokenSkipLexicalUnit = getattr(cfg, "unit")
+            random: bool = getattr(cfg, "random")
+            attr_name = cls.get_token_skip_attr_name(unit)
+            if random:
+                attr_name = cls.get_random_attr_name(unit)
+            keep_p: KEEP_P = getattr(cfg, "keep_p")
+            return attr_name, keep_p
+        elif manipulation.name == ManipulationName.MID_CUT:
+            cfg = manipulation.cfg
+            unit: MidCutpLexicalUnit = getattr(cfg, "unit")
+            keep_p: KEEP_P = getattr(cfg, "keep_p")
+            return cls.get_mid_cut_attr_name(unit), keep_p
+        elif manipulation.name == ManipulationName.TAIL_PRUNING:
+            cfg = manipulation.cfg
+            unit: TailPruningLexicalUnit = getattr(cfg, "unit")
+            window: WINDOW = getattr(cfg, "exclusivity_window")
+            scaler: SCALER = getattr(cfg, "frequency_scaler")
+            keep_p: KEEP_P = getattr(cfg, "keep_p")
+            return cls.get_tail_pruning_attr_name(unit, window, scaler), keep_p
+        else:
+            raise ValueError(f"Unsupported: {manipulation.name}")
+
+
 @command(name="postprocess")
 class Postprocess:
     def __init__(
@@ -292,9 +396,16 @@ class Postprocess:
 
     def run(self):
         for llm in self.general.llms:
-            for equalization, outcomes in self._process_llm_outputs(llm).items():
-                out_file = self.general.postprocess_file(self.path, equalization, llm)
-                save_dataclass_jsonl(out_file, *outcomes)
+            for equalization, (outcomes, dfs) in self._process_llm_outputs(llm).items():
+                outcome_file = self.general.postprocess_file(
+                    self.path, equalization, llm, "structured_outcomes.jsonl"
+                )
+                save_dataclass_jsonl(outcome_file, *outcomes)
+                for slice_name, df in dfs.items():
+                    df_file = self.general.postprocess_file(
+                        self.path, equalization, llm, f"{slice_name}.csv"
+                    )
+                    df.to_csv(ensure_path(df_file), index=False)
         self.print(
             "Number of total lengths computed from loading preprocessing:",
             self.num_preprocess_loads,
@@ -308,7 +419,7 @@ class Postprocess:
 
     def _process_llm_outputs(
         self, llm: Nickname
-    ) -> dict[str, list[StructuredOutcomes]]:
+    ) -> dict[str, tuple[list[StructuredOutcomes], dict[str, pd.DataFrame]]]:
         self.print(f"Processing: {llm}...")
         self.base_cot_inferences = {}
 
@@ -322,7 +433,8 @@ class Postprocess:
         inference_ids = set.intersection(*inference_ids)
 
         all_outcomes, intersection_outcomes = {}, {}
-        self.print("    Computing outcome statistics...")
+        all_data, intersection_data = {}, {}
+        self.print("    Gathering outcomes and computing statistics...")
         for stp in tqdm(self.stp_db.get_all_slice_transform_products()):
             name, path = stp.data_slice.slice_name, stp.transform.get_path_dir()
             # Note: We reload the data here because storing it all in memory from
@@ -330,21 +442,25 @@ class Postprocess:
             inferences = self._preprocess_inferences(llm, stp)
             if inferences is None:
                 continue
-            scores, gen_lengths, tot_lengths = self._gather_outcome_stats(inferences)
+            ids, scores, gen_lens, tot_lens = self._gather_outcome_stats(inferences)
             all_outcomes.setdefault(name, StructuredOutcomes(name)).add(
-                stp, scores, gen_lengths=gen_lengths, tot_lengths=tot_lengths
+                stp, scores, gen_lengths=gen_lens, tot_lengths=tot_lens
             )
+            self._add_to(all_data, stp, ids, scores, gen_lens, tot_lens)
             inferences = [
                 i for i in inferences if i.prompt_data.instance_id in inference_ids
             ]
-            scores, gen_lengths, tot_lengths = self._gather_outcome_stats(inferences)
+            ids, scores, gen_lens, tot_lens = self._gather_outcome_stats(inferences)
             intersection_outcomes.setdefault(name, StructuredOutcomes(name)).add(
-                stp, scores, gen_lengths=gen_lengths, tot_lengths=tot_lengths
+                stp, scores, gen_lengths=gen_lens, tot_lengths=tot_lens
             )
+            self._add_to(intersection_data, stp, ids, scores, gen_lens, tot_lens)
         self.print("Done.")
+        all_data = {name: pd.DataFrame(data) for name, data in all_data.items()}
+        intersection_data = {n: pd.DataFrame(d) for n, d in intersection_data.items()}
         return dict(
-            all=list(all_outcomes.values()),
-            intersection=list(intersection_outcomes.values()),
+            all=(list(all_outcomes.values()), all_data),
+            intersection=(list(intersection_outcomes.values()), intersection_data),
         )
 
     def _preprocess_inferences(
@@ -397,13 +513,41 @@ class Postprocess:
     @staticmethod
     def _gather_outcome_stats(
         inferences: list[Inference],
-    ) -> tuple[list[int], list[int], list[int]]:
-        scores, gen_lengths, tot_lengths = [], [], []
+    ) -> tuple[list[InstanceID], list[int], list[int], list[int]]:
+        ids, scores, gen_lengths, tot_lengths = [], [], [], []
         for inference in inferences:
+            ids.append(inference.prompt_data.instance_id)
             correct_key = DerivedData.CORRECTNESS.to_key()
             scores.append(inference.raw_llm_output.derived_data[correct_key])
             gen_len_key = DerivedData.GENERATED_LENGTH.to_key()
             gen_lengths.append(inference.raw_llm_output.derived_data[gen_len_key])
             tot_len_key = DerivedData.TOTAL_LENGTH.to_key()
             tot_lengths.append(inference.raw_llm_output.derived_data[tot_len_key])
-        return scores, gen_lengths, tot_lengths
+        return ids, scores, gen_lengths, tot_lengths
+
+    @staticmethod
+    def _add_to(
+        data: dict[str, dict[str, list]],
+        stp: SliceTransformProduct,
+        instance_ids: list[InstanceID],
+        binary_scores: list[int],
+        gen_lengths: list[int],
+        tot_lengths: list[int],
+    ) -> None:
+        nobs = len(instance_ids)
+        if len(binary_scores) != nobs:
+            raise ValueError(f"Got {nobs} samples, but {len(binary_scores)} scores.")
+        if len(gen_lengths) != nobs:
+            raise ValueError(f"Got {nobs} samples, but {len(gen_lengths)} gen lengths.")
+        if len(tot_lengths) != nobs:
+            raise ValueError(f"Got {nobs} samples, but {len(tot_lengths)} tot lengths.")
+        data = data.setdefault(stp.data_slice.slice_name, {})
+        attr_name, keep_p = Cols.get_attr_name_from(stp), Cols.get_keep_p_from(stp)
+        for i, s, g, t in zip(instance_ids, binary_scores, gen_lengths, tot_lengths):
+            data.setdefault(Cols.SLICE_NAME.value, []).append(stp.data_slice.slice_name)
+            data.setdefault(Cols.ATTR_NAME.value, []).append(attr_name)
+            data.setdefault(Cols.KEEP_P.value, []).append(keep_p)
+            data.setdefault(Cols.INSTANCE_ID.value, []).append(i)
+            data.setdefault(Cols.SCORE.value, []).append(s)
+            data.setdefault(Cols.GEN_LEN.value, []).append(g)
+            data.setdefault(Cols.TOT_LEN.value, []).append(t)

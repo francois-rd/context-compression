@@ -17,7 +17,7 @@ from ...manipulations import (
 )
 
 from .base import GeneralConfig
-from .postprocess import KEEP_P, WINDOW, SCALER, Outcome, StructuredOutcomes
+from .postprocess import KEEP_P, WINDOW, SCALER, Cols, Outcome, StructuredOutcomes
 
 
 class PlotSaver:
@@ -73,6 +73,16 @@ class OutcomeType(Enum):
     GEN_LENGTH = "GEN_LENGTH"
     TOT_LENGTH = "TOT_LENGTH"
     SAMPLES = "SAMPLES"
+
+    def to_col_name(self) -> str:
+        if self == OutcomeType.ACCURACY:
+            return Cols.SCORE.value
+        elif self == OutcomeType.GEN_LENGTH:
+            return Cols.GEN_LEN.value
+        elif self == OutcomeType.TOT_LENGTH:
+            return Cols.TOT_LEN.value
+        else:
+            raise ValueError(f"Unsupported: {self}")
 
     def get_metric(self, outcome: Outcome) -> float | None:
         if self == OutcomeType.ACCURACY:
@@ -570,15 +580,17 @@ class Plot:
 
     def run(self):
         for llm in self.general.llms:
-            self.print(f"Postprocessing {llm}...")
+            self.print(f"Processing {llm}...")
             for eq_type in ["all", "intersection"]:
                 self._process_equalization_type(llm, eq_type)
 
     def _process_equalization_type(self, llm: Nickname, eq_type: str):
         self.print(f"    Plotting equalization_type='{eq_type}'...")
-        in_file = self.general.postprocess_file(self.path, eq_type, llm)
+        outcomes_in_file = self.general.postprocess_file(
+            self.path, eq_type, llm, "structured_outcomes.jsonl"
+        )
         outcomes_per_slice = load_dataclass_jsonl(
-            in_file,
+            outcomes_in_file,
             t=StructuredOutcomes,
             dacite_config=Config(cast=[Enum, tuple], check_types=False),
         )

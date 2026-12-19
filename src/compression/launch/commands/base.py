@@ -70,6 +70,7 @@ class GeneralConfig:
     active_parser: ParserID = "simple_mcq"  # The ID of the parser to actively use.
 
     # Analysis fields.
+    global_bonferroni: int = 43680  # This is based on 4 total LLMs.
     # Which data slices from the active_dataset to include in the analysis.
     data_slices: AnalysisDatasetNameToSliceMap = field(
         default_factory=AnalysisDatasetNameToSliceMap
@@ -100,13 +101,14 @@ class GeneralConfig:
         return self._get_file_or_dir_base(path, "output", stp, flatten(llm)) + ".jsonl"
 
     def postprocess_file(
-        self, path: PathConfig, equalization_type: str, llm: Nickname
+        self, path: PathConfig, equalization_type: str, llm: Nickname, base_path: str
     ) -> str:
         return self._join(
             path.postprocess_dir,
             self.active_dataset.value,
             equalization_type,
-            flatten(llm) + ".jsonl",
+            flatten(llm),
+            base_path,
         )
 
     def plot_file_for_llm(
@@ -127,6 +129,17 @@ class GeneralConfig:
             path.plots_dir,
             equalization_type,
             self.active_dataset.value,
+            base_path,
+        )
+
+    def stats_file_for_llm(
+        self, path: PathConfig, equalization_type: str, llm: Nickname, base_path: str
+    ) -> str:
+        return self._join(
+            path.stats_dir,
+            equalization_type,
+            self.active_dataset.value,
+            flatten(llm),
             base_path,
         )
 
