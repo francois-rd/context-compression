@@ -4,6 +4,8 @@ from enum import Enum
 import heapq
 import re
 
+from .mcq import clean_up_special
+
 Rank = int
 Token = str
 PrefixWhitespace = str
@@ -38,8 +40,7 @@ class RankedLogprob:
         )
 
     def clean_up_token(self) -> str:
-        special = ".^$*+?{}[]()\\"
-        return "".join(["\\" * (c in special) + c for c in self.chosen.token.strip()])
+        return clean_up_special(self.chosen.token.strip())
 
 
 @dataclass

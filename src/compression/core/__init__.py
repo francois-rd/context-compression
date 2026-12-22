@@ -8,7 +8,7 @@ from .logprobs import (
     SpacedSubsequence,
     Token,
 )
-from .mcq import AnswerLabel, AnswerTerm
+from .mcq import AnswerLabel, AnswerTerm, clean_up_special
 from .monitor import await_server
 from .prompts import (
     PromptKey,

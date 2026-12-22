@@ -1,7 +1,7 @@
 from typing import Callable, Iterable
 import re
 
-from ..core import AnswerLabel, AnswerTerm
+from ..core import AnswerLabel, AnswerTerm, clean_up_special
 
 from .base import JSONParser, OutputParser, ParserResult, RegexExtractionParser
 
@@ -107,7 +107,8 @@ class MCQPatternParser(OutputParser):
         if group is None:
             return None
         if (label, term) not in parsers:
-            pattern = self.pattern_format.replace("LABEL", label).replace("TERM", term)
+            l_, t_ = clean_up_special(label), clean_up_special(term)
+            pattern = self.pattern_format.replace("LABEL", l_).replace("TERM", t_)
             parser = RegexExtractionParser(pattern, int(group), flags=self.flags)
             parsers[(label, term)] = parser
         return parsers[(label, term)](generated_text, *args, **kwargs)
